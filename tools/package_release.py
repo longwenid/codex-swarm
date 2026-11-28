@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Build and verify a source-only release from an explicit file allowlist."""
+import argparse
+import hashlib
+import json
+import re
+import tempfile
+import zipfile
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE_FILES = (
+    'PUBLISHING.md', 'LICENSE.example', 'THIRD_PARTY_NOTICES.md', 'docs/releases/v1.1.0.md',
+    'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
+    'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs',
+    'VERSION', 'RELEASE.json', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
+    'SKILL.md', 'factory.py', '.gitignore', 'tools/package_release.py',
+    'agents/openai.yaml', 'assets/board.html', 'assets/company.js',
+    'assets/office-layout.js', 'assets/vendor/three/three.core.js',
+    'assets/vendor/three/three.module.js', 'assets/vendor/three/version.json',
+    'assets/vendor/three/LICENSE', 'assets/vendor/three/addons/controls/OrbitControls.js',
+    'references/dashboard.md', 'references/shared-board.md', 'references/host-wake-bridge.js',
+    'scripts/swarm_board.py', 'scripts/swarm_bus.py', 'scripts/swarm_dispatch.py',
+    'docs/images/factory-overview.jpg', 'docs/images/shared-board.jpg',
+    'tests/test_stage_metadata.py', 'tests/office-layout.mjs', 'tests/test_release_package.py',
+)
+
+
+def release_file_names(root=ROOT):
+    """Accept the owner's chosen LICENSE after replacing the unadopted candidate."""
+    names = list(RELEASE_FILES)
+    if (Path(root) / 'LICENSE').is_file():
+        names[names.index('LICENSE.example')] = 'LICENSE'
+    return tuple(names)
+
+
+def collect_files(root=ROOT):
+    """Require every declared resource; never recursively harvest local files."""
+    root = Path(root).resolve()
+    files = []
+    for name in release_file_names(root):
+        path = root / name
+        if not path.is_file() or any(p.is_symlink() for p in [path, *path.parents] if p != root.parent):
+            raise ValueError(f'Required release file is missing or uses a symlink: {name}')
+        if not path.resolve().is_relative_to(root):
+            raise ValueError(f'Release file escapes project: {name}')
+        files.append(path)
+    return sorted(files)
+
+
+def validate_release(root=ROOT):
+    root = Path(root)
+    version = (root / 'VERSION').read_text(encoding='utf-8').strip()
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ValueError('VERSION must contain a semantic version')
+    metadata = json.loads((root / 'RELEASE.json').read_text(encoding='utf-8'))
+    if metadata.get('name') != 'swarm-factory' or metadata.get('version') != version:
+        raise ValueError('RELEASE.json name/version does not match this release')
+    if metadata.get('channel') != 'stable':
+        raise ValueError('RELEASE.json channel must be stable')
+    released = date.fromisoformat(metadata['released'])
+    if metadata.get('entrypoint') != 'factory.py' or metadata.get('skill') != 'SKILL.md':
+        raise ValueError('RELEASE.json entrypoint/skill does not match release files')
+    checks = {
+        'SKILL.md': rf'^  version: [\"\']{re.escape(version)}[\"\']$',
+        'assets/board.html': rf'<meta name="application-version" content="{re.escape(version)}">',
+        'CHANGELOG.md': rf'^## {re.escape(version)} · {released.isoformat()}$',
+    }
+    for name, pattern in checks.items():
+        if not re.search(pattern, (root / name).read_text(encoding='utf-8'), re.MULTILINE):
+            raise ValueError(f'Release version/date missing or inconsistent: {name}')
+    board = (root / 'assets/board.html').read_text(encoding='utf-8')
+    if not re.search(rf'共享协作 · v{re.escape(version)}<', board):
+        raise ValueError('Sidebar release version does not match VERSION')
+    for name in ('README.md', 'README.zh-CN.md'):
+        text = (root / name).read_text(encoding='utf-8')
+        if not re.search(rf'(?<!\d){re.escape(version)}(?!\d)', text):
+            raise ValueError(f'{name} must identify the current release')
+        for archive_version in re.findall(r'swarm-factory-(\d+\.\d+\.\d+)\.(?:zip|manifest\.json|sha256)', text):
+            if archive_version != version:
+                raise ValueError(f'{name} references a different release archive')
+    return version, metadata, released
+
+
+def release_payload(root=ROOT):
+    version, metadata, released = validate_release(root)
+    payload = {}
+    for path in collect_files(root):
+        name = path.relative_to(Path(root).resolve()).as_posix()
+        data = path.read_bytes()
+        if path.suffix in {'.py', '.js', '.mjs', '.md', '.html', '.json', '.yaml', '.cjs'}:
+            # Real local home directories and Codex run IDs must never leak into releases.
+            text = data.decode('utf-8')
+            if re.search(r'/(?:Users|home)/[A-Za-z0-9_.-]+/', text):
+                raise ValueError(f'Machine-specific home path in release: {name}')
+            if re.search(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', text):
+                raise ValueError(f'Private run/chat ID in release: {name}')
+        payload[name] = data
+    return version, metadata, released, payload
+
+
+def verify_archive(output, prefix, payload):
+    with zipfile.ZipFile(output) as archive:
+        expected = {f'{prefix}/{name}' for name in payload}
+        actual = archive.namelist()
+        if len(actual) != len(set(actual)) or set(actual) != expected:
+            raise ValueError('ZIP file list differs from the explicit release scope')
+        if archive.testzip() is not None:
+            raise ValueError('ZIP integrity check failed')
+        for name, data in payload.items():
+            if archive.read(f'{prefix}/{name}') != data:
+                raise ValueError(f'ZIP content mismatch: {name}')
+
+
+def build_release(root=ROOT, output_dir=None, source=False):
+    root = Path(root).resolve()
+    version, metadata, released, payload = release_payload(root)
+    prefix = f'swarm-factory-{version}'
+    target = Path(output_dir) if output_dir else root / 'dist'
+    target.mkdir(parents=True, exist_ok=True)
+    artifact = prefix + ('-github-source' if source else '')
+    output = target / f'{artifact}.zip'
+    # Complete and validate temporary output before replacing any final artifacts.
+    with tempfile.TemporaryDirectory(prefix='.swarm-release-', dir=target) as temporary:
+        temp = Path(temporary)
+        archive_path = temp / output.name
+        with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for name, data in payload.items():
+                info = zipfile.ZipInfo(f'{prefix}/{name}', (released.year, released.month, released.day, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (0o100755 if name.endswith('.py') else 0o100644) << 16
+                archive.writestr(info, data)
+        verify_archive(archive_path, prefix, payload)
+        digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        manifest = {'name': metadata['name'], 'version': version, 'channel': metadata['channel'],
+                    'released': metadata['released'], 'kind': 'github-source' if source else 'release', 'sha256': digest,
+                    'files': {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
+        (temp / f'{artifact}.sha256').write_text(f'{digest}  {output.name}\n', encoding='utf-8')
+        (temp / f'{artifact}.manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        for suffix in ('.zip', '.manifest.json', '.sha256'):
+            (temp / f'{artifact}{suffix}').replace(target / f'{artifact}{suffix}')
+    return {'version': version, 'archive': str(output), 'files': len(payload),
+            'bytes': output.stat().st_size, 'sha256': digest}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', action='store_true', help='Export a GitHub-ready source handoff without Git history or local data')
+    parser.add_argument('--check', action='store_true', help='Validate the complete source scope without publishing files')
+    args = parser.parse_args()
+    if args.check:
+        version, _, _, payload = release_payload()
+        print(json.dumps({'version': version, 'files': len(payload), 'ready': True}))
+    else:
+        print(json.dumps(build_release(source=args.source), ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Local, append-only Swarm handoff board. Queuing never implies agent wake-up."""
+import argparse
+import fcntl
+import hashlib
+import json
+import math
+import time
+import os
+import re
+import shutil
+import stat
+import sys
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+MAX_TEXT = 8000
+MAX_FILE = 5 * 1024 * 1024
+MAX_TOTAL = 15 * 1024 * 1024
+MAX_JOURNAL_READ = 8 * 1024 * 1024
+MAX_RECENT = 2000
+STATES = {'queued', 'dispatched', 'received', 'error'}
+MAX_NATIVE_LEASE = 120
+MENTION = re.compile(r'(?<![\w@])@([\w/][\w./:-]*)', re.UNICODE)
+SENSITIVE = re.compile(r'(^\.env(?:\.|$)|^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|(?:credential|secret|password|token)|\.(?:pem|key|p12|pfx|keystore)$)', re.I)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def string(value, label, maximum=512, empty=False):
+    if not isinstance(value, str) or (not empty and not value.strip()) or len(value) > maximum or '\x00' in value:
+        raise ValueError(f'invalid {label}')
+    return value
+
+
+def event_id(value):
+    string(value, 'event id', 36)
+    try:
+        if str(uuid.UUID(value)) != value:
+            raise ValueError('invalid event id')
+    except (ValueError, AttributeError):
+        raise ValueError('invalid event id') from None
+    return value
+
+
+def roster_index(roster):
+    if not isinstance(roster, list) or not roster or len(roster) > 1000:
+        raise ValueError('roster must be a nonempty list of current chat members')
+    members, aliases, paths = {}, {}, set()
+    for item in roster:
+        if not isinstance(item, dict):
+            raise ValueError('invalid roster member')
+        ident = string(item.get('id'), 'member id')
+        path = string(item.get('path'), 'member path')
+        if ident == 'human' or ident in members or path in paths or not path.startswith('/'):
+            raise ValueError('duplicate or invalid roster member')
+        member = {'id': ident, 'path': path}
+        for key in ('name', 'nickname'):
+            member[key] = string(item.get(key, ''), f'member {key}', empty=True)
+        parent = item.get('parentId')
+        if parent is not None:
+            string(parent, 'parent id')
+        member['parentId'] = parent
+        members[ident] = member
+        paths.add(path)
+        for alias in {ident, path, path.rsplit('/', 1)[-1], member['name'], member['nickname']} - {''}:
+            aliases.setdefault(alias, set()).add(ident)
+    return members, aliases
+
+
+class Bus:
+    def __init__(self, workspace, thread_id):
+        if not isinstance(workspace, (str, os.PathLike)):
+            raise ValueError('invalid workspace')
+        self.workspace = Path(workspace).resolve(strict=True)
+        if not self.workspace.is_dir():
+            raise ValueError('workspace must be a directory')
+        string(thread_id, 'thread id', 512)
+        # Hash prevents traversal and collisions after slug replacement/truncation.
+        slug = re.sub(r'[^A-Za-z0-9_-]', '_', thread_id)[:64]
+        safe_id = slug + '-' + hashlib.sha256(thread_id.encode()).hexdigest()[:16]
+        self.root = self.workspace / 'work' / 'swarm' / 'board-bus' / safe_id
+        if not self.root.resolve().is_relative_to(self.workspace):
+            raise ValueError('bus directory escapes workspace')
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not self.root.resolve().is_relative_to(self.workspace):
+            raise ValueError('bus directory escapes workspace')
+        for name in ('artifacts', 'status', 'clients'):
+            folder = self.root / name
+            folder.mkdir(exist_ok=True, mode=0o700)
+            if folder.is_symlink() or not folder.resolve().is_relative_to(self.root.resolve()):
+                raise ValueError('unsafe bus directory')
+        self.journal = self.root / 'events.jsonl'
+
+    @contextmanager
+    def _lock(self):
+        fd = os.open(self.root / 'bus.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    def _atomic(self, path, value):
+        temp = path.with_name('.' + path.name + '-' + uuid.uuid4().hex)
+        try:
+            with temp.open('x', encoding='utf-8') as stream:
+                os.chmod(temp, 0o600)
+                json.dump(value, stream, ensure_ascii=False, separators=(',', ':'))
+                stream.write('\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def _read_json(self, path):
+        if not path.resolve(strict=True).is_relative_to(self.root.resolve()):
+            raise ValueError('bus record escapes storage directory')
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'r', encoding='utf-8') as stream:
+            raw = stream.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            raise ValueError('bus record too large')
+        return json.loads(raw)
+
+    def _overlay(self, event):
+        path = self.root / 'status' / (event_id(event['id']) + '.json')
+        if path.exists():
+            event['delivery'].update(self._read_json(path))
+        return event
+
+    def _load(self, ident):
+        path = self.root / 'artifacts' / event_id(ident) / 'manifest.json'
+        if not path.exists():
+            raise ValueError('unknown event id')
+        return self._overlay(self._read_json(path))
+
+    def _attachment(self, raw):
+        if not isinstance(raw, (str, os.PathLike)):
+            raise ValueError('invalid attachment path')
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = self.workspace / candidate
+        resolved = candidate.resolve(strict=True)
+        if not resolved.is_relative_to(self.workspace):
+            raise ValueError('attachment escapes workspace')
+        relative = resolved.relative_to(self.workspace)
+        if any(part in {'.ssh', '.aws', '.gnupg', '.azure', '.kube'} or SENSITIVE.search(part) for part in relative.parts):
+            raise ValueError('credential or sensitive attachment is not allowed')
+        fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        details = os.fstat(fd)
+        if not stat.S_ISREG(details.st_mode) or details.st_size > MAX_FILE:
+            os.close(fd)
+            raise ValueError('attachment must be a regular file of at most 5 MB')
+        return fd, resolved, details.st_size
+
+    def publish(self, sender, text, mentions, attachments, roster, client_id=None,
+                native_dispatch=False, lease_seconds=MAX_NATIVE_LEASE):
+        members, aliases = roster_index(roster)
+        string(sender, 'sender')
+        if sender == 'human':
+            sender_id = 'human'
+        else:
+            matches = {ident for ident, member in members.items() if sender in {ident, member['path']}}
+            if len(matches) != 1:
+                raise ValueError('sender must be a current member id or path, or human')
+            sender_id = matches.pop()
+        string(text, 'text', MAX_TEXT, empty=True)
+        if not isinstance(mentions, list) or len(mentions) > 1000:
+            raise ValueError('mentions must be a list')
+        if not isinstance(attachments, list) or len(attachments) > 10:
+            raise ValueError('at most 10 attachments are allowed')
+        if not text.strip() and not attachments:
+            raise ValueError('text or attachment is required')
+        if client_id is not None:
+            string(client_id, 'client id', 128)
+        targets = set()
+        requested = list(mentions) + [match.group(1).rstrip('.,:') for match in MENTION.finditer(text)]
+        for raw in requested:
+            alias = string(raw, 'mention').removeprefix('@')
+            if alias == 'all':
+                targets.update(members)
+                continue
+            matches = aliases.get(alias, set())
+            if len(matches) != 1:
+                raise ValueError(f'unknown or ambiguous mention: {alias}')
+            targets.update(matches)
+        targets.discard(sender_id)
+        target_ids = [ident for ident in members if ident in targets]
+        if type(native_dispatch) is not bool:
+            raise ValueError('native_dispatch must be a boolean')
+        if type(lease_seconds) not in (int, float) or not 0 < lease_seconds <= MAX_NATIVE_LEASE or not math.isfinite(lease_seconds):
+            raise ValueError('native dispatch lease must be greater than zero and at most 120 seconds')
+        # The persisted ISO timestamps have microsecond resolution. Round a
+        # positive requested lease up to that resolution, still bounded by 120s.
+        lease_micros = max(1, math.ceil(lease_seconds * 1_000_000))
+        if native_dispatch:
+            if sender_id == 'human' or not target_ids:
+                raise ValueError('native dispatch requires a real sender and recipients')
+            if any(members[target]['parentId'] != sender_id for target in target_ids):
+                raise ValueError('native dispatch owner must be the direct parent of every recipient')
+        client_key = hashlib.sha256((sender_id + '\x00' + client_id).encode()).hexdigest() if client_id else None
+        with self._lock():
+            if client_key and (self.root / 'clients' / client_key).exists():
+                return self._load(self._read_json(self.root / 'clients' / client_key)['id'])
+            ident, at = str(uuid.uuid4()), now()
+            folder = self.root / 'artifacts' / ident
+            folder.mkdir(mode=0o700)
+            saved, total = [], 0
+            try:
+                for index, raw in enumerate(attachments):
+                    fd, source, size = self._attachment(raw)
+                    try:
+                        total += size
+                        if total > MAX_TOTAL:
+                            raise ValueError('attachments exceed 15 MB total')
+                        filename = f'{index + 1:02d}-' + (re.sub(r'[^\w.\-]', '_', source.name)[:140] or 'attachment')
+                        destination = folder / filename
+                        digest, actual = hashlib.sha256(), 0
+                        with os.fdopen(fd, 'rb') as incoming:
+                            fd = None
+                            with destination.open('xb') as outgoing:
+                                os.chmod(destination, 0o600)
+                                while True:
+                                    chunk = incoming.read(64 * 1024)
+                                    if not chunk:
+                                        break
+                                    actual += len(chunk)
+                                    if actual > MAX_FILE or total - size + actual > MAX_TOTAL:
+                                        raise ValueError('attachment grew beyond size limits')
+                                    outgoing.write(chunk)
+                                    digest.update(chunk)
+                        total += actual - size
+                        saved.append({'name': source.name, 'path': str(destination), 'sourcePath': str(source), 'size': actual, 'sha256': digest.hexdigest()})
+                    finally:
+                        if fd is not None:
+                            os.close(fd)
+                submission = folder / 'submission.md'
+                event = {'id': ident, 'at': at, 'from': sender_id, 'to': target_ids, 'kind': 'submission', 'text': text,
+                         'attachments': saved, 'submissionPath': str(submission), 'clientId': client_id,
+                         'targetPaths': {target: members[target]['path'] for target in target_ids},
+                         'delivery': {target: {'status': 'queued', 'at': at} for target in target_ids}}
+                if native_dispatch:
+                    expires = (datetime.fromisoformat(at.replace('Z', '+00:00')) + timedelta(microseconds=lease_micros)).isoformat().replace('+00:00', 'Z')
+                    for state in event['delivery'].values():
+                        state['nativeClaim'] = {'owner': sender_id, 'at': at, 'expiresAt': expires, 'leaseSeconds': lease_micros / 1_000_000}
+                body = '\n'.join(['# Swarm submission', '', f'Event: {ident}', f'UTC: {at}', f'From: {sender_id}',
+                                  'To: ' + (', '.join(f'{target} ({members[target]["path"]})' for target in target_ids) or '(public board; no wake targets)'),
+                                  '', '## Message', '', text, '', '## Attachments', ''] +
+                                 ([f'- {item["name"]}: {item["path"]} ({item["size"]} bytes; SHA-256 {item["sha256"]})' for item in saved] or ['(none)'])) + '\n'
+                with submission.open('x', encoding='utf-8') as stream:
+                    os.chmod(submission, 0o600)
+                    stream.write(body)
+                self._atomic(folder / 'manifest.json', event)
+                line = (json.dumps(event, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
+                fd = os.open(self.journal, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                try:
+                    with os.fdopen(fd, 'ab') as journal:
+                        journal.write(line)
+                        journal.flush()
+                        os.fsync(journal.fileno())
+                except BaseException:
+                    # An I/O failure can leave a journal fragment; readers skip incomplete lines.
+                    raise
+                if client_key:
+                    self._atomic(self.root / 'clients' / client_key, {'id': ident})
+                return event
+            except BaseException:
+                # Preserve a completed handoff if it may already have reached the journal.
+                if not (folder / 'manifest.json').exists():
+                    shutil.rmtree(folder)
+                raise
+
+    def events(self, after=None, limit=200):
+        if after is not None:
+            event_id(after)
+        if type(limit) is not int or not 1 <= limit <= MAX_RECENT:
+            raise ValueError('limit must be between 1 and 2000')
+        with self._lock():
+            if not self.journal.exists():
+                return []
+            fd = os.open(self.journal, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, 'rb') as stream:
+                length = os.fstat(stream.fileno()).st_size
+                start = max(0, length - MAX_JOURNAL_READ)
+                stream.seek(start)
+                if start:
+                    stream.readline()
+                raw = stream.read(MAX_JOURNAL_READ)
+            rows = []
+            for line in raw.splitlines(keepends=True):
+                if not line.endswith(b'\n'):
+                    continue
+                try:
+                    row = json.loads(line)
+                    if row.get('kind') == 'submission':
+                        rows.append(row)
+                except (ValueError, UnicodeError, AttributeError):
+                    continue
+            rows = rows[-MAX_RECENT:]
+            if after:
+                for index, row in enumerate(rows):
+                    if row['id'] == after:
+                        rows = rows[index + 1:]
+                        break
+            # Cursor reads advance oldest first, while initial reads show the latest page.
+            selected = rows[:limit] if after else rows[-limit:]
+            return [self._overlay(row) for row in selected]
+
+    @staticmethod
+    def native_claim_active(row, target, tick=None):
+        """Malformed, future-dated, expired or released claims fail open to fallback."""
+        try:
+            state = row['delivery'][target]
+            claim = state.get('nativeClaim', {})
+            if state['status'] != 'queued' or claim.get('releasedAt') or claim.get('owner') != row['from'] or row['from'] == 'human':
+                return False
+            lease = claim['leaseSeconds']
+            if type(lease) not in (int, float) or not 0 < lease <= MAX_NATIVE_LEASE or not math.isfinite(lease) or claim['at'] != row['at']:
+                return False
+            issued = datetime.fromisoformat(claim['at'].replace('Z', '+00:00'))
+            expires = datetime.fromisoformat(claim['expiresAt'].replace('Z', '+00:00'))
+            if issued.tzinfo is None or expires.tzinfo is None:
+                return False
+            duration = (expires - issued).total_seconds()
+            tick = time.time() if tick is None else tick
+            return 0 < duration <= lease and issued.timestamp() <= tick < expires.timestamp()
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            return False
+
+    def release_native(self, ident, target, sender, roster):
+        members, _ = roster_index(roster)
+        owners = [i for i, member in members.items() if sender in {i, member['path']}]
+        if len(owners) != 1:
+            raise ValueError('native dispatch owner must be a real current member')
+        with self._lock():
+            row = self._load(ident)
+            if target not in row['to'] or target not in members:
+                raise ValueError('target is not a current recipient')
+            owner = owners[0]
+            claim = row['delivery'][target].get('nativeClaim', {})
+            if owner != row['from'] or claim.get('owner') != owner or members[target]['parentId'] != owner:
+                raise ValueError('only the direct parent that published the native claim can release it')
+            if row['delivery'][target]['status'] != 'queued':
+                raise ValueError('only a queued native claim can be released')
+            claim.setdefault('releasedAt', now())
+            self._atomic(self.root / 'status' / (row['id'] + '.json'), row['delivery'])
+            return {'eventId': row['id'], 'targetId': target, 'released': True, 'status': 'queued'}
+
+    def pending_wakes(self, include_claimed=True):
+        pending = []
+        for row in self.events(limit=MAX_RECENT):
+            for target, state in row['delivery'].items():
+                if state['status'] == 'queued' and (include_claimed or not self.native_claim_active(row, target)):
+                    pending.append({'eventId': row['id'], 'targetId': target, 'targetPath': row['targetPaths'][target],
+                                    'sender': row['from'], 'status': 'queued', 'text': row['text'],
+                                    'submissionPath': row['submissionPath'], 'at': row['at']})
+        return pending
+
+    def ack(self, event_id, target, status, error=''):
+        string(target, 'target')
+        if not isinstance(status, str) or status not in STATES:
+            raise ValueError('invalid delivery status')
+        string(error, 'error', 2000, empty=True)
+        with self._lock():
+            row = self._load(event_id)
+            if target not in row['to']:
+                raise ValueError('target is not a recipient of this event')
+            previous = row['delivery'][target]['status']
+            allowed = {'queued': STATES, 'error': STATES, 'dispatched': {'dispatched', 'received', 'error'}, 'received': {'received'}}
+            dispatched_at = row['delivery'][target].get('dispatchedAt')
+            if status not in allowed[previous] or (status == 'queued' and dispatched_at):
+                raise ValueError('delivery status cannot move backwards')
+            state = {'status': status, 'at': now(), 'error': error}
+            if status == 'dispatched' or dispatched_at or previous == 'dispatched':
+                state['dispatchedAt'] = dispatched_at or (row['delivery'][target]['at'] if previous == 'dispatched' else state['at'])
+            row['delivery'][target] = state
+            self._atomic(self.root / 'status' / (row['id'] + '.json'), row['delivery'])
+            return {'eventId': row['id'], 'targetId': target, **state}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--workspace', required=True)
+    parser.add_argument('--thread-id', required=True)
+    parser.add_argument('--roster-file', required=True, help='JSON list of real current chat members')
+    commands = parser.add_subparsers(dest='command', required=True)
+    post = commands.add_parser('post')
+    post.add_argument('--sender', required=True)
+    post.add_argument('--text-file', required=True)
+    post.add_argument('--mention', action='append', default=[])
+    post.add_argument('--attach', action='append', default=[])
+    post.add_argument('--client-id')
+    post.add_argument('--native-dispatch', action='store_true', help='Atomically lease direct-child native dispatch; not a dispatch receipt')
+    post.add_argument('--lease-seconds', type=float, default=MAX_NATIVE_LEASE)
+    release = commands.add_parser('release-native')
+    release.add_argument('--event', required=True)
+    release.add_argument('--target', required=True)
+    release.add_argument('--sender', required=True)
+    inbox = commands.add_parser('inbox')
+    inbox.add_argument('--member')
+    acknowledge = commands.add_parser('ack')
+    acknowledge.add_argument('--event', required=True)
+    acknowledge.add_argument('--target', required=True)
+    acknowledge.add_argument('--status', required=True, choices=sorted(STATES))
+    acknowledge.add_argument('--error', default='')
+    args = parser.parse_args(argv)
+    try:
+        with open(args.roster_file, encoding='utf-8') as stream:
+            roster = json.load(stream)
+        members, aliases = roster_index(roster)
+        bus = Bus(args.workspace, args.thread_id)
+        if args.command == 'post':
+            with open(args.text_file, encoding='utf-8') as stream:
+                text = stream.read(MAX_TEXT + 1)
+            event = bus.publish(args.sender, text, args.mention, args.attach, roster, args.client_id, args.native_dispatch, args.lease_seconds)
+            result = {'event': event, 'submissionPath': event['submissionPath']}
+        elif args.command == 'release-native':
+            result = bus.release_native(args.event, args.target, args.sender, roster)
+        elif args.command == 'inbox':
+            member = args.member
+            if member:
+                matches = aliases.get(member.removeprefix('@'), set())
+                if len(matches) != 1:
+                    raise ValueError('unknown or ambiguous member')
+                member = next(iter(matches))
+            result = {'events': [row for row in bus.events() if not member or not row['to'] or member in row['to']]}
+        else:
+            if args.target not in members:
+                raise ValueError('target is not a current member')
+            result = bus.ack(args.event, args.target, args.status, args.error)
+        print(json.dumps(result, ensure_ascii=False, separators=(',', ':')))
+        return 0
+    except (ValueError, OSError) as exc:
+        print(json.dumps({'error': str(exc)}, ensure_ascii=False, separators=(',', ':')), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

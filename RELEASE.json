@@ -1,0 +1,14 @@
+{
+  "name": "swarm-factory",
+  "version": "1.1.0",
+  "channel": "stable",
+  "released": "2026-11-28",
+  "runtime": {
+    "python": ">=3.10",
+    "browser": "WebGL",
+    "agents": "Codex native collaboration"
+  },
+  "entrypoint": "factory.py",
+  "skill": "SKILL.md",
+  "description": "Codex native collaboration skill inspired by the Gemini Swarm workflow, with an optional local HQ dashboard"
+}

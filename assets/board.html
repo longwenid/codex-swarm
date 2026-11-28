@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="application-name" content="Swarm Factory">
+<meta name="application-version" content="1.1.0">
+<title>Swarm HQ · 环节工作空间</title>
+<style>
+:root{--bg:#101115;--panel:#17181e;--card:#1d1f27;--line:#2c2e39;--text:#e9eaf2;--muted:#9498aa;--accent:#a49aff;--green:#6dd8ac;--red:#f5919d;--yellow:#e5c481;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;color:var(--text);background:var(--bg)}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button,select{cursor:pointer}button{color:inherit;background:transparent;border:0}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:hover{background:#ffffff09}button:disabled{opacity:.45;cursor:default}svg{display:block}h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:-.5px;font-weight:650}h2{font-size:18px}h3{font-size:16px;font-weight:600}small,.meta{font-size:14px;color:var(--muted)}.shell{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}.sidebar{border-right:1px solid var(--line);background:#14151a;padding:28px 16px 18px;display:flex;flex-direction:column;gap:24px;min-width:0}.brand{display:flex;align-items:center;gap:11px;padding:0 10px;font-size:20px;font-weight:650;letter-spacing:-.5px}.brandmark{width:30px;height:30px;position:relative}.brandmark i{position:absolute;width:9px;height:9px;background:var(--accent);border-radius:3px;transform:rotate(45deg)}.brandmark i:nth-child(1){left:11px;top:0}.brandmark i:nth-child(2){left:0;top:18px}.brandmark i:nth-child(3){left:21px;top:18px}.side-heading{padding:0 10px;display:flex;justify-content:space-between;align-items:center}.eyebrow{font-size:12px;letter-spacing:1.5px;color:var(--muted);text-transform:uppercase}.side-members{display:flex;flex-direction:column;gap:5px}.member-button{display:flex;align-items:center;gap:10px;width:100%;padding:12px 10px;border-radius:9px;text-align:left;border:1px solid transparent}.member-button.selected{background:#a49aff12;border-color:#a49aff42}.member-button .copy{flex:1;min-width:0}.member-button strong{display:block;font-size:14px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.member-button small{display:block;font-size:12px;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.avatar{flex-shrink:0;display:grid;place-items:center;width:33px;height:33px;border:1px solid #a49aff30;border-radius:10px;background:#a49aff12;color:#c5beff;font-size:13px;font-weight:600}.dot{display:inline-block;flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--muted)}.working{color:var(--green)}.dot.working{background:var(--green);box-shadow:0 0 0 3px #6dd8ac12}.dot.waiting{background:var(--yellow)}.dot.completed{background:var(--accent)}.dot.error{background:var(--red)}.side-footer{margin-top:auto;padding:18px 10px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}.read-only{display:inline-flex;align-items:center;gap:6px;color:#c0c3d1}.workspace{margin-top:8px;max-height:100px;overflow:auto}
+.main{min-width:0;padding:32px 40px 20px;max-width:1700px;width:100%;margin:0 auto}.topline{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}.subtitle{color:var(--muted);font-size:14px;margin-top:9px;line-height:1.5;overflow-wrap:anywhere}.connection{display:flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap;padding-top:7px}.connection[data-state=live]{color:var(--green)}.connection[data-state=live] .dot{background:var(--green)}.connection[data-state=error]{color:var(--red)}.connection[data-state=error] .dot{background:var(--red)}.connection[data-state=reconnecting]{color:var(--yellow)}.connection[data-state=reconnecting] .dot{background:var(--yellow)}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:28px;border:1px solid var(--line);border-radius:12px;background:#17181eb3;overflow:hidden}.metric{padding:17px 22px;min-width:0}.metric+.metric{border-left:1px solid var(--line)}.metric-label{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:13px}.metric-value{font-size:25px;font-weight:550;letter-spacing:-.6px;margin-top:9px}.metric-note{font-size:12px;color:var(--muted);margin-top:5px;min-height:16px}.metric-switch{font-size:12px;color:var(--accent);padding:0;border-bottom:1px dotted #a49aff60}.tabs{display:flex;gap:26px;border-bottom:1px solid var(--line);margin-top:28px}.tab{padding:14px 0;color:var(--muted);font-size:14px;border-bottom:2px solid transparent;display:flex;gap:8px;align-items:center}.tab[aria-selected=true]{color:var(--text);border-color:var(--accent)}.pill{font-size:11px;background:#ffffff0b;border-radius:5px;padding:2px 5px;color:var(--muted)}.toolbar{display:flex;align-items:center;gap:10px;margin:20px 0}.search{min-width:120px;flex:1;position:relative}.search span{position:absolute;left:13px;top:9px;color:var(--muted)}input[type=search],select{height:38px;border:1px solid var(--line);border-radius:7px;color:var(--text);background:#191a21;font-size:14px}input[type=search]{width:100%;padding:0 12px 0 35px}input::placeholder{color:#74798c}select{padding:0 30px 0 11px;max-width:180px}.follow{font-size:13px;border:1px solid var(--line);border-radius:7px;height:38px;padding:0 12px;white-space:nowrap;color:var(--muted)}.follow[aria-pressed=true]{color:var(--accent);background:#a49aff0c;border-color:#a49aff42}.warnings{background:#e5c4810b;border:1px solid #e5c48130;border-radius:8px;padding:12px 15px;color:var(--yellow);font-size:13px;line-height:1.6;margin-top:18px;white-space:pre-wrap}.feed{height:calc(100vh - 357px);min-height:320px;overflow:auto;scrollbar-color:#3c3e4d transparent;scrollbar-width:thin;padding-right:5px}.post{display:grid;grid-template-columns:34px minmax(0,1fr);gap:13px;padding:20px 3px;border-bottom:1px solid #ffffff07;cursor:pointer}.post:hover{background:#ffffff05}.post-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:14px}.post-name{font-weight:600}.post-target{color:var(--muted);font-size:13px}.post-time{margin-left:auto;font-size:12px;color:#82879b}.kind{font-size:11px;padding:3px 6px;border-radius:4px;background:#a49aff10;color:#b5acf8}.kind.tool{color:#a3afc8;background:#a3afc80c}.kind.result{color:var(--green);background:#6dd8ac10}.kind.assignment{color:#e4c888;background:#e4c88810}.post-text{font-size:16px;line-height:1.75;margin-top:9px;color:#cfd1de;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:7;-webkit-box-orient:vertical;overflow:hidden}.post-text.encrypted{color:var(--muted);font-style:italic}.feed-note{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;padding-top:16px;line-height:1.5}.empty{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;min-height:300px;color:var(--muted);gap:12px;padding:28px}.empty-symbol{width:48px;height:48px;display:grid;place-items:center;border:1px solid var(--line);border-radius:13px;color:var(--accent);font-size:24px;margin-bottom:4px}.empty h2{color:#d5d7e4;font-size:17px}.empty p{font-size:14px;max-width:420px;line-height:1.7}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:15px}.member-card{padding:21px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}.card-top{display:flex;gap:12px;align-items:center}.card-top .copy{flex:1;min-width:0}.role{font-size:12px;color:var(--muted);margin-top:5px}.status-tag{font-size:12px;display:flex;gap:6px;align-items:center;color:var(--muted)}.card-model{font-size:13px;color:var(--accent);margin-top:18px;overflow-wrap:anywhere}.card-task{font-size:14px;line-height:1.7;margin-top:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;color:#c6c9d7}.usage{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line);font-size:14px}.usage small{font-size:12px;display:block;margin-bottom:5px}.graph-layout{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:16px}.graph-frame{border:1px solid var(--line);border-radius:11px;background:radial-gradient(ellipse at center,#a49aff06,transparent 70%),var(--panel);min-width:0;overflow:hidden}.graph{width:100%;height:390px}.graph-edge{stroke:#7e78ae;stroke-opacity:.45;fill:none}.graph-node{cursor:pointer}.graph-node circle{fill:#242330;stroke:#726aa2;stroke-width:1.5}.graph-node.selected circle{fill:#343049;stroke:#b9adff;stroke-width:2.5}.graph-node text{fill:var(--text);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-anchor:middle}.graph-node .graph-role{fill:var(--muted);font-size:11px}.graph-detail{padding:20px;border:1px solid var(--line);border-radius:11px;background:var(--panel);font-size:14px;line-height:1.7;overflow-wrap:anywhere}.graph-detail .detail-label{font-size:12px;color:var(--muted);margin-top:18px}.replay{display:flex;align-items:center;gap:14px;padding:15px 18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}.replay input{accent-color:var(--accent);min-width:40px;flex:1}.text-button{color:var(--accent);white-space:nowrap;font-size:13px;padding:5px}.graph-legend{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:13px 18px}.panel[hidden],.warnings[hidden]{display:none}dialog{color:var(--text);background:#1b1c24;border:1px solid #464251;border-radius:14px;width:min(760px,calc(100vw - 32px));max-height:85vh;padding:25px}dialog::backdrop{background:#0009;backdrop-filter:blur(4px)}.dialog-top{display:flex;align-items:center;justify-content:space-between;gap:15px}.dialog-close{font-size:24px;line-height:1;padding:4px 8px;color:var(--muted)}.dialog-meta{font-size:13px;color:var(--muted);line-height:1.8;margin-top:14px;white-space:pre-wrap}.dialog-body{font:16px/1.8 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:22px 0 4px}.side-empty{padding:15px 10px;font-size:13px;color:var(--muted);line-height:1.7}
+@media(min-width:1500px){.main{padding:36px 52px}.feed{height:calc(100vh - 365px)}}
+@media(max-width:1050px){.shell{grid-template-columns:205px minmax(0,1fr)}.main{padding:26px 24px 20px}.metric{padding:16px}.metric-value{font-size:22px}.graph-layout{grid-template-columns:1fr}.graph-detail{display:flex;gap:20px;flex-wrap:wrap;align-items:center}.graph-detail .detail-label{margin-top:0}.toolbar{flex-wrap:wrap}.search{flex-basis:100%}.feed{height:calc(100vh - 400px)}.connection{font-size:12px}}
+@media(max-width:700px){.shell{display:block}.sidebar{padding:17px 18px;border-right:0;border-bottom:1px solid var(--line);display:block}.brand{padding:0;font-size:18px}.brandmark{transform:scale(.8)}.side-heading,.side-footer{display:none}.side-members{flex-direction:row;overflow:auto;margin-top:15px;gap:8px}.member-button{width:auto;min-width:130px;padding:8px;flex-shrink:0}.member-button small{max-width:130px}.member-button .avatar{width:28px;height:28px}.main{padding:24px 18px 18px}h1{font-size:21px}.topline{flex-wrap:wrap;gap:10px}.connection{padding:0}.metrics{margin-top:20px;grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:14px 16px}.metric:nth-child(3){border-left:0;border-top:1px solid var(--line)}.metric:nth-child(4){border-top:1px solid var(--line)}.metric-value{font-size:23px}.metric-note{font-size:11px}.tabs{margin-top:15px;gap:24px}.toolbar{gap:8px;margin:16px 0}select{max-width:calc(50% - 5px);flex:1}.follow{margin-left:auto}.feed{height:auto;max-height:65vh;min-height:250px}.post{gap:10px;padding:18px 0}.post-time{width:100%;margin:0}.post-text{font-size:15px}.post-head{gap:7px}.cards{grid-template-columns:1fr}.graph{height:330px}.replay{gap:8px;padding:12px;font-size:12px}.graph-legend{font-size:11px;padding:11px}.feed-note{flex-direction:column;gap:3px}.graph-detail{gap:12px}.side-empty{padding-bottom:0}.subtitle{font-size:12px}.warnings{margin-top:14px}}
+
+/* Pixel office shell */
+:root{--bg:#10151a;--panel:#171f26;--line:#2b363e;--accent:#9ee6ce;--green:#8ae2b5}
+.main{max-width:1900px;padding:26px 30px 18px}.sidebar{background:#131a20}.brandmark i{background:#9ee6ce;border-radius:1px;transform:none;box-shadow:2px 2px 0 #44816d}.brand{font-size:19px}.metrics{margin-top:20px;background:#171f26;border-radius:10px}.metric{padding:12px 18px}.metric-value{font-size:23px;margin-top:6px}.metric-label,.metric-note,.connection,.warnings{font-size:14px}.tabs{margin-top:18px}.warnings{padding:8px 12px;margin-top:12px;background:transparent;border:0;border-left:2px solid #b69761;color:#a6adb7;font-size:13px}.toolbar{margin:14px 0}.office-frame{border:1px solid #33434b;border-radius:14px;background:radial-gradient(ellipse at 50% 44%,#263840,#141e25 76%);overflow:hidden;position:relative;box-shadow:0 20px 55px #0002}.office-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 19px;border-bottom:1px solid #34434a}.office-top strong{font-size:16px;font-weight:550}.office-top small{font-size:13px}.office-controls{display:flex;gap:5px;align-items:center}.office-controls button{border:1px solid #3b4d56;border-radius:7px;padding:6px 11px;font-size:14px;color:#c5d6dc}.office-stage{height:clamp(360px,52vh,620px);min-height:360px;position:relative;overflow:hidden;touch-action:none;isolation:isolate}.office-stage>canvas{width:100%;height:100%;display:block;image-rendering:pixelated}.office-hint{position:absolute;left:15px;bottom:12px;z-index:4;pointer-events:none;max-width:calc(100% - 30px);background:#14212ae8;border:1px solid #435963;border-radius:6px;padding:7px 11px;color:#c1d4db;font-size:13px;line-height:1.5}.office-bottom{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:13px 18px;background:#162129;border-top:1px solid #34434a;color:#aabec7;font-size:14px}.office-legend{display:flex;gap:15px;flex-wrap:wrap}.office-legend span{display:flex;gap:7px;align-items:center}.room-dot{width:9px;height:9px;display:inline-block;border-radius:2px}.office-links{display:flex;align-items:center;gap:7px;white-space:nowrap}.office-links input{accent-color:#9ee6ce}.office-detail{margin-top:13px;background:#172129;border:1px solid #34434a;border-radius:11px;padding:16px 19px;display:flex;align-items:flex-start;gap:20px;flex-wrap:wrap;min-height:83px}.office-detail .office-person{min-width:145px}.office-detail p{font-size:14px;line-height:1.65;overflow-wrap:anywhere}.office-detail .detail-task{flex:1;min-width:200px}.office-detail .detail-caption{font-size:13px;color:#91a8b3;margin-bottom:5px}.office-detail .office-usage{display:flex;gap:20px;color:#c9d8de;font-size:14px}.office-label{position:absolute;pointer-events:auto;color:#f3f5f4;font-size:12px;white-space:nowrap;text-shadow:0 1px 3px #000;background:#13232ae6;border:1px solid #58778380;border-radius:4px;padding:3px 7px;transform:translate(-50%,-100%);cursor:pointer}.office-label.selected{border-color:#b8ffe4;background:#224a42}.office-room-label{font-size:13px;color:#c1d4cf;pointer-events:none;background:#14232ac7;border:1px solid #55716b66;border-radius:3px;padding:4px 8px}.office-detail-empty{padding:18px;font-size:14px;line-height:1.7;color:#a9bdc7}
+@media(max-width:1050px){.main{padding:22px 20px}.office-stage{height:480px}.office-top{flex-wrap:wrap}.office-top small{display:none}}
+@media(max-width:700px){.main{padding:20px 14px}.office-stage{height:400px;min-height:360px}.office-top{padding:12px}.office-controls button{padding:5px 9px}.office-bottom{padding:12px;gap:12px}.office-legend{gap:9px;font-size:13px}.office-detail{gap:14px;padding:14px}.office-label{font-size:11px}.metrics{margin-top:16px}.metric{padding:12px 14px}.tabs{gap:20px}.office-hint{font-size:12px;left:9px;bottom:9px}}
+
+
+.office-mode .toolbar,.office-mode .warnings{display:none}.office-mode .metrics{margin-top:16px}.office-mode .tabs{margin-top:12px}.office-mode .office-frame{margin-top:17px}.office-mode .metric-note{font-size:13px}
+@media(max-width:700px){.office-mode .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.office-mode .metric{padding:11px 9px}.office-mode .metric:nth-child(3),.office-mode .metric:nth-child(4){border-top:0;border-left:1px solid var(--line)}.office-mode .metric-value{font-size:20px}.office-mode .metric-note{display:none}.office-mode .metric-label{font-size:12px}.office-mode .metric-switch{font-size:11px}.office-mode .office-stage{height:420px}.office-mode .tabs{gap:18px}.office-mode .office-top strong{font-size:15px}}
+
+.shared-composer{margin-top:16px;padding:16px;border:1px solid #3b5056;border-radius:10px;background:#17262b}.shared-composer[hidden]{display:none}.shared-line{display:flex;align-items:center;justify-content:space-between;gap:12px}.shared-line strong{font-size:15px}.shared-line span{font-size:13px;color:#c5b985}.shared-line span[data-online=true]{color:#8ae2b5}.shared-composer textarea{display:block;resize:vertical;box-sizing:border-box;width:100%;min-height:70px;margin:12px 0;border:1px solid #3a4e57;border-radius:7px;background:#111d23;color:#d9e6e5;padding:10px;font:14px/1.6 system-ui}.shared-composer button{background:#a6dfc9;color:#142821;font-size:14px;font-weight:600;padding:9px 14px;border-radius:6px}.shared-composer p{font-size:13px;line-height:1.6;margin:9px 0 0;color:#aabdc2}.sr-shared{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.handoff-meta{margin-top:8px;font-size:13px;color:#a1cbc4;line-height:1.6}.handoff-link{color:#abdacb;text-decoration:underline;display:inline-block;margin:5px 14px 3px 0;font-size:14px}.shared-composer select{max-width:65%;font-size:13px}#boardPanel .feed{height:clamp(250px,calc(100vh - 575px),580px)}
+
+/* Workflow HQ: room navigation stays readable as stages grow. */
+.office-top>div:first-child{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.office-top .eyebrow{font-size:10px;color:#8ba59b;letter-spacing:1.6px}.office-top strong{font-size:19px}.office-top small{color:#a9beb7}.office-rooms{display:flex;gap:9px;padding:13px 16px;background:#142129;overflow-x:auto;border-bottom:1px solid #31433f;scrollbar-width:thin}.room-nav-item{flex:none;display:grid;grid-template-columns:25px auto;column-gap:8px;row-gap:5px;align-items:center;min-width:164px;text-align:left;padding:10px 14px;border:1px solid #3e504c;border-radius:8px;background:#1d2c30;border-top:2px solid var(--room-color)}.room-nav-item:hover,.room-nav-item[aria-pressed="true"]{background:#2c413f;border-color:var(--room-color)}.room-nav-number{grid-row:span 2;color:var(--room-color);font:12px ui-monospace,monospace}.room-nav-item strong{font-size:14px;font-weight:550;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.room-nav-item small{font-size:11px;color:#a4b9b1}.room-nav-empty{font-size:13px;padding:8px;color:#a4b9b1}.office-transfer{font-size:12px;color:#aad6c6}.side-stage-title{font-size:11px;font-weight:500;color:#96b1a5;margin:16px 10px 4px;letter-spacing:.5px}.side-stage-title:first-child{margin-top:0}.office-stage{height:clamp(410px,56vh,760px)}.sidebar{max-height:100vh;position:sticky;top:0}.side-members{overflow:auto;scrollbar-width:thin;min-height:0}.side-footer{flex-shrink:0}.office-hint{max-width:calc(100% - 30px);font-size:12px}.office-mode .office-detail{margin-top:12px}.office-detail-empty{padding:6px}
+@media(max-width:1050px){.office-top .eyebrow{display:none}.office-top small{display:inline}.office-top{gap:10px}.office-stage{height:490px}}
+@media(max-width:700px){.sidebar{position:static;max-height:none}.side-members{max-height:120px}.side-stage-title{display:none}.office-rooms{padding:10px;gap:7px}.room-nav-item{min-width:146px;padding:9px 11px}.office-top>div:first-child{width:100%;justify-content:space-between}.office-top small{font-size:11px}.office-controls{width:100%}.office-controls button{flex:1;padding:7px 6px;font-size:12px}.office-transfer{width:100%;order:3}.office-bottom{font-size:12px}.office-mode .office-stage{height:440px}.office-hint{font-size:11px;padding:5px 8px}}
+
+
+.office-team-strip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;background:#17272a;border-bottom:1px solid #31433f;font-size:12px;color:#b9d7c8}.office-team-strip small{font-size:11px;color:#8eaaa0;margin-left:10px}.office-team-strip>span:last-child{font-variant-numeric:tabular-nums;color:#b4caaf}
+@media(max-width:700px){.office-team-strip{padding:9px 12px;flex-wrap:wrap;gap:7px;font-size:11px}.office-team-strip small{font-size:10px;margin-left:6px}}
+
+</style>
+</head>
+<body class="office-mode">
+<div class="shell">
+  <aside class="sidebar" aria-label="协作成员">
+    <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>Swarm <span class="pill">HQ</span></div>
+    <div class="side-heading"><span class="eyebrow">协作成员</span><span class="pill" id="sideCount">—</span></div>
+    <nav class="side-members" id="sideMembers" aria-label="按成员筛选"><p class="side-empty">正在读取真实会话…</p></nav>
+    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.1.0</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
+  </aside>
+  <main class="main">
+    <header class="topline"><div><h1 id="title">协作看板</h1><p class="subtitle" id="subtitle">正在连接本地会话记录</p></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
+    <section class="metrics" aria-label="真实会话用量">
+      <div class="metric"><div class="metric-label">在职成员</div><div class="metric-value" id="metricMembers">—</div><div class="metric-note" id="memberNote">等待会话数据</div></div>
+      <div class="metric"><div class="metric-label">正在工作</div><div class="metric-value working" id="metricActive">—</div><div class="metric-note" id="activeNote">等待会话数据</div></div>
+      <div class="metric"><div class="metric-label">模型响应</div><div class="metric-value" id="metricTurns">—</div><div class="metric-note">已记录的模型轮次</div></div>
+      <div class="metric"><div class="metric-label"><span id="tokenLabel">Token 总量</span><button class="metric-switch" id="tokenSwitch" title="切换 Token 总量与缓存占比">切换</button></div><div class="metric-value" id="metricTokens">—</div><div class="metric-note" id="tokenNote">输入与输出，不代表费用</div></div>
+    </section>
+    <div class="warnings" id="warnings" hidden></div>
+    <nav class="tabs" role="tablist" aria-label="看板视图"><button class="tab" id="tab-office" role="tab" aria-selected="true" aria-controls="officePanel" data-tab="office">Swarm HQ</button><button class="tab" id="tab-board" role="tab" aria-selected="false" aria-controls="boardPanel" data-tab="board">消息板 <span class="pill" id="postCount">—</span></button><button class="tab" id="tab-members" role="tab" aria-selected="false" aria-controls="membersPanel" data-tab="members">成员</button><button class="tab" id="tab-graph" role="tab" aria-selected="false" aria-controls="graphPanel" data-tab="graph">关系图</button></nav>
+    <div class="toolbar"><label class="search"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="搜索消息与成员…" aria-label="搜索消息与成员"></label><select id="memberFilter" aria-label="按成员筛选"><option value="">全部成员</option></select><select id="kindFilter" aria-label="按消息类型筛选"><option value="">全部类型</option><option value="submission">共享交接</option><option value="assignment">任务分配</option><option value="message">成员消息</option><option value="tool">工具活动</option><option value="result">执行结果</option><option value="status">状态变化</option></select><button class="follow" id="follow" aria-pressed="true">↓ 自动跟随</button></div>
+<section class="panel" id="officePanel" role="tabpanel" aria-labelledby="tab-office">
+<div class="office-frame"><div class="office-top"><div><span class="eyebrow">WORKFLOW SPACE</span><strong>Swarm HQ</strong><small id="officeSummary">等待工作环节</small></div><div class="office-controls" aria-label="公司视角控制"><button id="officeZoomOut" aria-label="缩小公司视图">−</button><button id="officeZoomIn" aria-label="放大公司视图">+</button><button id="officeReset">重置视角</button><button id="officePause" aria-pressed="false">暂停动画</button></div></div>
+<nav class="office-rooms" id="officeRooms" aria-label="定位主控和环节房间"><span class="room-nav-empty">正在读取工作环节…</span></nav>
+<div class="office-team-strip"><span>团队动态 <small>招聘入职 · 解雇离场</small></span><span id="officeEmployment" role="status">等待团队变化</span></div>
+<div class="office-stage" id="officeStage" aria-label="可旋转缩放的 Three.js 像素办公室"><p class="office-hint" id="officeHint" role="status">正在准备像素办公室…</p></div>
+<div class="office-bottom"><div class="office-legend"><span><i class="dot working"></i>工作中</span><span><i class="dot waiting"></i>工位等候</span><span><i class="dot completed"></i>已完成</span></div><span class="office-transfer" id="officeTransfer" role="status">文件直接送达收件人工位</span><label class="office-links"><input type="checkbox" id="officeLinks">显示协作关系</label></div></div>
+<aside class="office-detail" id="officeDetail"><p class="office-detail-empty">点击一个像素成员，查看它的任务、模型与真实用量。</p></aside></section>
+    <section class="panel" id="boardPanel" role="tabpanel" aria-labelledby="tab-board" hidden><div class="feed" id="feed" tabindex="0" aria-label="会话消息"></div>
+<form id="sharedComposer" class="shared-composer" hidden><div class="shared-line"><strong>共享消息板</strong><span id="bridgeStatus" role="status">唤醒桥离线</span></div><label class="sr-shared" for="sharedText">消息与交接内容</label><textarea id="sharedText" rows="3" maxlength="8000" placeholder="写下消息，或 @成员。每条消息会保存为真实交接文件。"></textarea><div class="shared-line"><select id="sharedTarget" aria-label="提及并唤醒成员"><option value="">只发布，不提及</option><option value="@all">@全部成员</option></select><button id="sharedSubmit" type="submit">提交到共享板</button></div><p id="sharedResult" role="status">提及仅在唤醒桥在线时自动派发；离线消息会保留。</p></form></section>
+    <section class="panel" id="membersPanel" role="tabpanel" aria-labelledby="tab-members" hidden><div class="cards" id="cards"></div></section>
+    <section class="panel" id="graphPanel" role="tabpanel" aria-labelledby="tab-graph" hidden>
+      <div class="graph-layout"><div class="graph-frame"><svg class="graph" id="graph" viewBox="0 0 760 420" role="img" aria-label="成员间真实消息关系"></svg><div class="replay"><span id="replayLabel">实时关系</span><input type="range" id="replay" min="0" max="0" value="0" aria-label="按消息顺序回放"><button class="text-button" id="live">回到实时</button></div><div class="graph-legend"><span>箭头表示消息方向 · 线宽表示条数</span><span id="edgeCount">—</span></div></div><aside class="graph-detail" id="graphDetail">选择节点，查看成员详情。</aside></div>
+    </section>
+    <footer class="feed-note"><span id="viewNote">数据来自本地会话记录</span><span id="updated">尚未收到数据</span></footer>
+  </main>
+</div>
+<dialog id="messageDialog"><div class="dialog-top"><h2 id="dialogTitle">消息详情</h2><button class="dialog-close" id="dialogClose" aria-label="关闭详情">×</button></div><div class="dialog-meta" id="dialogMeta"></div><pre class="dialog-body" id="dialogBody"></pre><div id="dialogFiles"></div></dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const roles = {coordinator:'协调者',worker:'执行者',verifier:'独立复核'};
+const statuses = {working:'工作中',waiting:'等待中',completed:'已完成',stopped:'已停止',error:'异常'};
+const kinds = {assignment:'任务分配',message:'成员消息',tool:'工具活动',result:'执行结果',status:'状态变化',submission:'文件交接'};
+let state = null, posts = [], memberMap = new Map(), tab = 'office', filterMember = '', query = '', filterKind = '';
+let following = true, cacheMode = false, selectedNode = '', replayIndex = null, connected = false, fetching = false, hadData = false;
+const employed = member => !!member.isRoot || member.employment !== 'dismissed';
+const employmentStatus = member => employed(member) ? (statuses[member.status] || '状态未知') : '已解雇';
+const safe = value => value == null ? '' : String(value);
+const numeric = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const format = value => numeric(value) == null ? '—' : value.toLocaleString('zh-CN');
+const compact = value => numeric(value) == null ? '—' : value >= 1e6 ? (value / 1e6).toFixed(2) + 'M' : value >= 1e4 ? (value / 1e3).toFixed(1) + 'K' : format(value);
+function el(tag, cls, content) { const node = document.createElement(tag); if (cls) node.className = cls; if (content != null) node.textContent = safe(content); return node; }
+function stamp(value, full = false) { const date = new Date(value); return value && Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN',full ? {hour12:false} : {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}) : '时间未知'; }
+function memberName(id) { if (id === 'human') return '你'; return safe(memberMap.get(id)?.name || id || '未知成员'); }
+function memberAvatar(member) { return el('span','avatar',safe(member.name || member.id).slice(0,2).toUpperCase()); }
+function statusDot(status) { return el('span','dot ' + (Object.hasOwn(statuses,status) ? status : '')); }
+function empty(title, description) { const box = el('div','empty'); box.append(el('span','empty-symbol','◇'),el('h2','',title),el('p','',description)); return box; }
+function setConnection(mode, message) { $('connection').dataset.state = mode; $('connectionText').textContent = message; }
+function targets(post) { return Array.isArray(post.to) ? post.to.filter(Boolean) : post.to ? [post.to] : []; }
+function postBody(post) { return post.encrypted ? '此跨成员消息正文已加密；当前记录仅提供事件与参与成员信息。' : safe(post.text) || '此事件没有可读取的正文。'; }
+function matchesMember(post) { return !filterMember || post.from === filterMember || targets(post).includes(filterMember); }
+function visiblePosts() { return posts.filter(p => matchesMember(p) && (!filterKind || p.kind === filterKind) && (!query || [postBody(p),memberName(p.from),...targets(p).map(memberName)].join(' ').toLowerCase().includes(query))); }
+function applyState(data) {
+  if (!data || !Array.isArray(data.members) || !Array.isArray(data.posts)) throw new Error('会话数据格式不完整');
+  const oldLength = posts.length;
+  state = data; hadData = true; memberMap = new Map(data.members.map(m => [m.id,m]));
+  posts = data.posts.map((p,index) => ({...p,_order:index})).sort((a,b) => { const aTime = Date.parse(a.at), bTime = Date.parse(b.at); return Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime ? aTime - bTime : a._order - b._order; });
+  if (filterMember && !memberMap.has(filterMember)) filterMember = '';
+  if (replayIndex !== null) replayIndex = Math.min(replayIndex,posts.length);
+  $('title').textContent = 'Swarm HQ'; document.title = 'Swarm HQ · 环节工作空间';
+  $('subtitle').textContent = data.members.filter(employed).length + ' 位在职成员 · 招聘入职，工位协作，解雇离场';
+  $('workspace').textContent = data.workspace || '工作区未记录';
+  $('warnings').hidden = !data.warnings?.length; $('warnings').textContent = Array.isArray(data.warnings) ? data.warnings.map(safe).join('\n') : '';
+  $('updated').textContent = '记录更新于 ' + stamp(data.updatedAt,true);
+  $('postCount').textContent = format(posts.length); $('sideCount').textContent = format(data.members.filter(employed).length);
+  const select = $('memberFilter'); select.replaceChildren(el('option','','全部成员')); select.firstChild.value = '';
+  data.members.forEach(m => { const option = el('option','',memberName(m.id)); option.value = m.id; select.append(option); }); select.value = filterMember;
+  window.swarmBoardState = state; window.dispatchEvent(new CustomEvent('swarm-state',{detail:state}));
+  renderSharedBoard(); renderMetrics(); renderSidebar(); renderCurrent(oldLength !== posts.length);
+}
+function renderMetrics() {
+  if (!state) return;
+  const t = state.totals || {}, members = state.members.filter(employed);
+  $('metricMembers').textContent = format(numeric(t.employed) ?? members.length);
+  $('metricActive').textContent = format(members.filter(m => m.status === 'working').length);
+  $('memberNote').textContent = format(members.filter(m => m.status === 'completed').length) + ' 位已完成 · ' + format(state.members.length - members.length) + ' 位已离职';
+  $('activeNote').textContent = format(members.filter(m => m.status === 'waiting').length) + ' 位等待中';
+  $('metricTurns').textContent = format(t.turns);
+  const input = numeric(t.inputTokens), cached = numeric(t.cachedInputTokens);
+  $('tokenLabel').textContent = cacheMode ? '输入缓存占比' : 'Token 总量';
+  $('metricTokens').textContent = cacheMode ? input !== null && cached !== null && input > 0 ? (cached / input * 100).toFixed(1) + '%' : '—' : compact(t.totalTokens);
+  $('tokenNote').textContent = cacheMode ? '缓存 ' + compact(t.cachedInputTokens) + ' / 输入 ' + compact(t.inputTokens) : '输入 ' + compact(t.inputTokens) + ' · 输出 ' + compact(t.outputTokens);
+  $('metricTokens').title = cacheMode ? '已缓存输入占全部输入的比例' : '输入 + 输出：' + format(t.totalTokens) + ' token；缓存包含在输入中';
+}
+function renderSidebar() {
+  const nav = $('sideMembers'); nav.replaceChildren();
+  if (!state?.members.some(employed)) { nav.append(el('p','side-empty','暂未发现协作成员。成员出现后将在此显示。')); return; }
+  let previousGroup = null;
+  const stageOrder = new Map((state.stages || []).map((stage,index) => [stage.id,index]));
+  const grouped = state.members.filter(employed).sort((a,b) => Number(!!b.isRoot) - Number(!!a.isRoot) || (stageOrder.get(a.stageId) ?? 999) - (stageOrder.get(b.stageId) ?? 999));
+  grouped.forEach(m => {
+    const group = m.isRoot ? '主控 · 第一格' : m.stageTitle || '待分配环节';
+    const groupKey = m.isRoot ? '__root__' : m.stageId || '__unassigned__';
+    if (groupKey !== previousGroup) { nav.append(el('h3','side-stage-title',group)); previousGroup = groupKey; }
+    const button = el('button','member-button' + (filterMember === m.id ? ' selected' : '')); button.setAttribute('aria-pressed',String(filterMember === m.id));
+    const copy = el('span','copy'); copy.append(el('strong','',memberName(m.id)),el('small','',(roles[m.role] || m.role || '成员') + ' · ' + (statuses[m.status] || '状态未知')));
+    button.append(memberAvatar(m),copy,statusDot(m.status)); button.title = safe(m.currentTask || m.brief || memberName(m.id));
+    button.addEventListener('click',() => { filterMember = filterMember === m.id ? '' : m.id; selectedNode = m.id; $('memberFilter').value = filterMember; renderSidebar(); renderCurrent(); window.dispatchEvent(new CustomEvent('swarm-focus',{detail:{id:m.id}})); }); nav.append(button);
+  });
+}
+function renderCurrent(arrived = false) {
+  if (tab === 'office') renderOfficeDetail(); else if (tab === 'board') renderFeed(arrived); else if (tab === 'members') renderCards(); else renderGraph();
+  $('kindFilter').hidden = tab !== 'board'; $('follow').hidden = tab !== 'board';
+  $('viewNote').textContent = tab === 'office' ? '主控首格 · 每个环节一间房 · 文件在成员工位交接' : tab === 'board' ? (state ? visiblePosts().length + ' / ' + posts.length + ' 条记录 · 点击消息查看全文' : '正在读取本地会话记录') : tab === 'members' ? '用量来自已记录的会话数据 · — 表示未提供' : '关系仅来自实际消息 · 加密正文不会被还原';
+}
+function renderFeed(arrived) {
+  const feed = $('feed'), scroll = feed.scrollTop, displayed = visiblePosts(); feed.replaceChildren();
+  if (!state) feed.append(empty('正在读取会话','连接成功后，这里会显示真实任务、成员消息与工具活动。'));
+  else if (!displayed.length) feed.append(empty(posts.length ? '没有匹配的记录' : '还没有可展示的消息',posts.length ? '调整搜索内容或筛选条件，查看其他记录。' : '会话产生可读取事件后将自动出现；加密正文会明确标注。'));
+  displayed.forEach(post => {
+    const row = el('article','post'); row.tabIndex = 0; row.setAttribute('role','button'); row.setAttribute('aria-label','查看 ' + memberName(post.from) + ' 的' + (kinds[post.kind] || '记录'));
+    const m = memberMap.get(post.from) || {id:post.from,name:memberName(post.from)}, content = el('div',''), head = el('div','post-head');
+    head.append(el('span','post-name',memberName(post.from)),el('span','kind ' + (Object.hasOwn(kinds,post.kind) ? post.kind : ''),kinds[post.kind] || '记录'));
+    if (targets(post).length) head.append(el('span','post-target','→ ' + targets(post).map(memberName).join('、')));
+    const time = el('time','post-time',stamp(post.at)); time.title = stamp(post.at,true); head.append(time);
+    content.append(head,el('p','post-text' + (post.encrypted ? ' encrypted' : ''),postBody(post)));
+    if (post.kind === 'submission') content.append(el('div','handoff-meta',deliveryText(post) + ' · 交接单' + ((post.attachments?.length || 0) ? ' + ' + post.attachments.length + ' 个附件' : '')));
+    row.append(memberAvatar(m),content);
+    row.addEventListener('click',() => showPost(post)); row.addEventListener('keydown',e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showPost(post); } }); feed.append(row);
+  });
+  if (following && (arrived || !feed.dataset.rendered)) feed.scrollTop = feed.scrollHeight; else feed.scrollTop = scroll;
+  feed.dataset.rendered = 'true';
+}
+function showPost(post) {
+  $('dialogTitle').textContent = kinds[post.kind] || '消息详情';
+  $('dialogMeta').textContent = memberName(post.from) + (targets(post).length ? ' → ' + targets(post).map(memberName).join('、') : '') + '\n' + stamp(post.at,true) + (post.encrypted ? '\n正文已加密' : '');
+  $('dialogBody').textContent = postBody(post); const files=$('dialogFiles');files.replaceChildren();
+  if (post.kind === 'submission' && /^[a-f0-9-]{36}$/.test(post.id)) {
+    const note=el('a','handoff-link','查看交接文件'); note.href='/api/board/file/'+post.id+'/note'; note.target='_blank';note.rel='noopener'; files.append(note,el('p','handoff-meta',deliveryText(post)));
+    (post.attachments || []).forEach((file,index)=>{const link=el('a','handoff-link',file.name || '附件');link.href='/api/board/file/'+post.id+'/'+index;link.download=file.name || 'attachment';files.append(link);});
+  }
+  $('messageDialog').showModal();
+}
+function addUsage(parent, label, value) { const box = el('div',''); box.append(el('small','',label),el('span','',format(value))); parent.append(box); }
+function renderCards() {
+  const cards = $('cards'); cards.replaceChildren();
+  const members = (state?.members || []).filter(m => (!filterMember || m.id === filterMember) && (!query || [m.name,m.id,m.model,m.currentTask,m.brief,m.role].join(' ').toLowerCase().includes(query)));
+  if (!members.length) { cards.append(empty(state?.members.length ? '没有匹配的成员' : '还没有成员记录','成员的状态、任务和实际用量将在这里显示。')); return; }
+  members.forEach(m => {
+    const card = el('article','member-card'), top = el('div','card-top'), copy = el('div','copy'), tag = el('span','status-tag');
+    copy.append(el('h3','',memberName(m.id)),el('div','role',roles[m.role] || m.role || '成员')); tag.append(statusDot(employed(m) ? m.status : 'stopped'),el('span','',employmentStatus(m))); top.append(memberAvatar(m),copy,tag);
+    const usage = el('div','usage'); addUsage(usage,'输入 Token',m.inputTokens); addUsage(usage,'缓存输入',m.cachedInputTokens); addUsage(usage,'输出 Token',m.outputTokens); addUsage(usage,'模型响应',m.turns);
+    card.append(top,el('div','card-model',(m.model || '模型未记录') + (m.effort ? ' · ' + m.effort : '')),el('p','card-task',m.currentTask || m.brief || '暂无可读取的当前任务'),usage); cards.append(card);
+  });
+}
+function svgEl(tag, attrs = {}, content) { const node = document.createElementNS('http://www.w3.org/2000/svg',tag); Object.entries(attrs).forEach(([key,value]) => node.setAttribute(key,safe(value))); if (content != null) node.textContent = safe(content); return node; }
+function graphEdges(limit) {
+  const edges = new Map();
+  const add = (source,target,count=1) => { if (!source || !target || source === target) return; const key=JSON.stringify([source,target]), old=edges.get(key); edges.set(key,{source,target,count:(old?.count || 0)+count}); };
+  if (replayIndex === null && Array.isArray(state?.edges)) state.edges.forEach(edge => add(edge.source,edge.target,Number(edge.count)||1));
+  else {
+    posts.slice(0,limit).forEach(post => targets(post).forEach(target => add(post.from,target)));
+    const cutoff = limit ? Date.parse(posts[limit-1]?.at) : -Infinity;
+    (state?.members || []).forEach(member => { if (member.parentId && memberMap.has(member.parentId) && Date.parse(member.startedAt) <= cutoff) { const key=JSON.stringify([member.parentId,member.id]); if (!edges.has(key)) add(member.parentId,member.id); } });
+  }
+  return [...edges.values()];
+}
+function renderGraph() {
+  const svg = $('graph'); svg.replaceChildren(); const members = state?.members || [], limit = replayIndex === null ? posts.length : replayIndex;
+  const width = Math.max(320,svg.clientWidth || 760), center = width / 2; svg.setAttribute('viewBox',`0 0 ${width} 420`);
+  $('replay').max = String(posts.length); $('replay').value = String(limit); $('replay').disabled = !posts.length;
+  $('replayLabel').textContent = replayIndex === null ? '实时关系' : '第 ' + limit + ' / ' + posts.length + ' 条'; $('live').disabled = replayIndex === null;
+  let edges = graphEdges(limit); if (filterMember) edges = edges.filter(e => e.source === filterMember || e.target === filterMember);
+  const visibleMembers = members.filter(m => !query || [m.name,m.id,m.currentTask,m.model].join(' ').toLowerCase().includes(query));
+  const ids = new Set(visibleMembers.map(m => m.id)); edges = edges.filter(e => ids.has(e.source) && ids.has(e.target));
+  $('edgeCount').textContent = edges.reduce((sum,e) => sum + e.count,0) + ' 条协作关系记录';
+  const defs = svgEl('defs'), marker = svgEl('marker',{id:'arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'}); marker.append(svgEl('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:'#9389bd'})); defs.append(marker); svg.append(defs);
+  if (!visibleMembers.length) { svg.append(svgEl('text',{x:center,y:205,fill:'#9498aa','text-anchor':'middle','font-size':16},members.length ? '没有匹配的成员' : '成员出现后将显示真实协作关系')); renderGraphDetail(); return; }
+  const points = new Map(); visibleMembers.forEach((m,i) => { const angle = i * Math.PI * 2 / visibleMembers.length - Math.PI / 2; points.set(m.id,visibleMembers.length === 1 ? {x:center,y:190} : {x:center + Math.cos(angle) * Math.min(center - 78,245,visibleMembers.length * 55),y:195 + Math.sin(angle) * 132}); });
+  edges.forEach(e => {
+    const a = points.get(e.source), b = points.get(e.target), dx = b.x-a.x, dy = b.y-a.y, length = Math.hypot(dx,dy) || 1, reverse = edges.some(other => other.source === e.target && other.target === e.source), shift = reverse ? 10 : 0;
+    const x1 = a.x + dx/length*29 - dy/length*shift, y1 = a.y + dy/length*29 + dx/length*shift, x2 = b.x - dx/length*34 - dy/length*shift, y2 = b.y - dy/length*34 + dx/length*shift;
+    const path = svgEl('path',{d:`M ${x1} ${y1} L ${x2} ${y2}`,class:'graph-edge','stroke-width':Math.min(5,1 + Math.log2(e.count + 1)),'marker-end':'url(#arrow)'}); path.append(svgEl('title',{},memberName(e.source) + ' → ' + memberName(e.target) + ' · ' + e.count + ' 条消息')); svg.append(path);
+  });
+  visibleMembers.forEach(m => {
+    const p = points.get(m.id), node = svgEl('g',{class:'graph-node' + (selectedNode === m.id ? ' selected' : ''),transform:`translate(${p.x},${p.y})`,tabindex:0,role:'button','aria-label':'查看成员 ' + memberName(m.id)});
+    node.append(svgEl('circle',{r:26}),svgEl('text',{y:5},safe(m.name || m.id).slice(0,2).toUpperCase()),svgEl('text',{y:49},memberName(m.id).length > 18 ? memberName(m.id).slice(0,17) + '…' : memberName(m.id)),svgEl('text',{y:68,class:'graph-role'},statuses[m.status] || '状态未知'));
+    const select = () => { selectedNode = m.id; renderGraph(); }; node.addEventListener('click',select); node.addEventListener('keydown',e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } }); svg.append(node);
+  });
+  renderGraphDetail();
+}
+function renderGraphDetail() {
+  const detail = $('graphDetail'), m = memberMap.get(selectedNode); detail.replaceChildren();
+  if (!m) { detail.append(el('p','','选择一个成员节点，查看当前任务。'),el('p','detail-label','拖动滑块，回放截至该条消息的通信关系。')); return; }
+  detail.append(el('h3','',memberName(m.id)),el('p','meta',(roles[m.role] || m.role || '成员') + ' · ' + (statuses[m.status] || '状态未知')),el('p','detail-label','模型'),el('p','',m.model || '未记录'),el('p','detail-label','当前任务'),el('p','',m.currentTask || m.brief || '暂无任务记录'),el('p','detail-label','最近活动'),el('p','',stamp(m.lastActiveAt,true)));
+}
+
+function renderOfficeDetail() {
+  const box=$('officeDetail'), m=memberMap.get(selectedNode); box.replaceChildren();
+  if (!m) { box.append(el('p','office-detail-empty','点击一个像素成员，查看它的任务、模型与真实用量。角色的位置与动作对应当前运行状态。')); return; }
+  const person=el('div','office-person'); person.append(el('p','detail-caption',m.isRoot ? '主控 · 第一格' : m.stageTitle || '待分配环节'),el('h3','',m.nickname || memberName(m.id)),el('p','meta',employmentStatus(m)));
+  const task=el('div','detail-task'); task.append(el('p','detail-caption',m.model || '模型未记录'),el('p','',m.currentTask || m.brief || '等待任务记录'));
+  const usage=el('div','office-usage'); const tokens=el('div');tokens.append(el('p','detail-caption','Token'),el('p','',format((m.inputTokens||0)+(m.outputTokens||0)))); const turns=el('div');turns.append(el('p','detail-caption','模型响应'),el('p','',format(m.turns)));usage.append(tokens,turns); box.append(person,task,usage);
+}
+window.addEventListener('swarm-select-member',event => { if (memberMap.has(event.detail?.id)) { selectedNode=event.detail.id; renderOfficeDetail(); } });
+
+document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click',() => {
+  tab = button.dataset.tab; document.body.classList.toggle('office-mode',tab === 'office'); document.querySelectorAll('[data-tab]').forEach(item => item.setAttribute('aria-selected',String(item === button)));
+  ['office','board','members','graph'].forEach(name => $(name + 'Panel').hidden = name !== tab); window.dispatchEvent(new CustomEvent('swarm-view',{detail:{active:tab === 'office'}})); renderCurrent();
+}));
+$('search').addEventListener('input',e => { query = e.target.value.trim().toLowerCase(); renderCurrent(); });
+$('memberFilter').addEventListener('change',e => { filterMember = e.target.value; renderSidebar(); renderCurrent(); });
+$('kindFilter').addEventListener('change',e => { filterKind = e.target.value; renderCurrent(); });
+$('follow').addEventListener('click',() => { following = !following; $('follow').setAttribute('aria-pressed',String(following)); $('follow').textContent = following ? '↓ 自动跟随' : 'Ⅱ 跟随已暂停'; if (following) $('feed').scrollTop = $('feed').scrollHeight; });
+$('tokenSwitch').addEventListener('click',() => { cacheMode = !cacheMode; renderMetrics(); });
+$('replay').addEventListener('input',e => { replayIndex = Number(e.target.value); renderGraph(); });
+$('live').addEventListener('click',() => { replayIndex = null; renderGraph(); });
+$('dialogClose').addEventListener('click',() => $('messageDialog').close());
+$('messageDialog').addEventListener('click',e => { if (e.target === $('messageDialog')) { const rect = e.target.getBoundingClientRect(); if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) e.target.close(); } });
+
+function deliveryText(post) {
+  const labels={queued:'待派发',dispatched:'已原生派发',received:'已接收',error:'派发失败'};
+  const entries=Object.entries(post.delivery || {});
+  return entries.length ? entries.map(([id,value])=>memberName(id)+'：'+(labels[value.status] || '未知')).join(' · ') : '已发布到共享板';
+}
+let rosterSignature='';
+function renderSharedBoard() {
+  const shared=state?.sharedBoard, form=$('sharedComposer');form.hidden=!shared?.enabled;if(!shared?.enabled)return;
+  const bridge=shared.bridge || {}, status=$('bridgeStatus');status.dataset.online=String(bridge.status==='online');
+  status.textContent=(bridge.status==='online'?'提及唤醒桥在线':'唤醒桥离线')+' · '+(shared.pending || 0)+' 项待派发';status.title=bridge.message || '';
+  const team=state.members.filter(employed);
+  const signature=team.map(m=>m.id+':'+(m.nickname||m.name)).join('|');
+  if(signature!==rosterSignature){rosterSignature=signature;const select=$('sharedTarget'),old=select.value;select.replaceChildren();for(const [value,text] of [['','只发布，不提及'],['@all','@全部在职成员']]){const option=el('option','',text);option.value=value;select.append(option);}team.forEach(m=>{const option=el('option','', '@'+(m.isRoot?'主会话':m.nickname || m.name));option.value=m.id;select.append(option);});if([...select.options].some(o=>o.value===old))select.value=old;}
+}
+let pendingClientId=null;
+$('sharedComposer').addEventListener('submit',async event=>{
+ event.preventDefault();const button=$('sharedSubmit'),text=$('sharedText').value;if(!text.trim()){ $('sharedResult').textContent='请填写消息或交接内容。';return; }
+ button.disabled=true;pendingClientId ||= crypto.randomUUID();
+ try{const target=$('sharedTarget').value;const response=await fetch('/api/board/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Swarm-Request':'1'},body:JSON.stringify({text,mentions:target?[target]:[],attachments:[],clientId:pendingClientId})});const result=await response.json();if(!response.ok)throw new Error(result.error || '提交未完成');$('sharedText').value='';pendingClientId=null;$('sharedResult').textContent=result.event.to.length?'交接文件已保存；提及已进入派发队列，实际进度见消息回执。':'消息与交接文件已保存到共享板。';}
+ catch(error){$('sharedResult').textContent='提交失败：'+safe(error.message);}finally{button.disabled=false;}
+});
+$('sharedText').addEventListener('input',()=>{pendingClientId=null;});
+
+async function fetchState() {
+  if (fetching) return; fetching = true;
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(),8000);
+  try { const response = await fetch('/api/state',{cache:'no-store',signal:controller.signal}); if (!response.ok) throw new Error('HTTP ' + response.status); applyState(await response.json()); if (!connected) setConnection('reconnecting','轮询更新 · 等待实时连接'); }
+  catch (error) { if (!connected) { setConnection('error',hadData ? '连接中断 · 正在重试' : '无法读取会话 · 正在重试'); $('subtitle').textContent = '读取失败：' + safe(error.message) + '；每 5 秒重试'; if (!hadData) $('feed').replaceChildren(empty('暂时无法读取会话','请确认本地看板服务仍在运行。页面会自动重试。')); } }
+  finally { clearTimeout(timeout); fetching = false; }
+}
+renderCurrent(); fetchState();
+if (typeof EventSource !== 'undefined') {
+  const stream = new EventSource('/api/events');
+  stream.onopen = () => { connected = true; setConnection('live','实时连接'); };
+  stream.addEventListener('state',event => { try { applyState(JSON.parse(event.data)); connected = true; setConnection('live','实时连接'); } catch (_) { connected = false; setConnection('error','数据读取异常 · 正在重试'); } });
+  stream.onerror = () => { connected = false; setConnection('reconnecting','正在重连 · 每 5 秒轮询'); };
+} else setConnection('reconnecting','轮询更新 · 当前浏览器不支持实时连接');
+setInterval(() => { if (!connected) fetchState(); },5000);
+</script>
+<script type="importmap">{"imports":{"three":"/assets/vendor/three/three.module.js","three/addons/":"/assets/vendor/three/addons/"}}</script>
+<script type="module" src="/assets/company.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+const {output: testOutput, pageURL, launchOptions}=require('./browser-support.cjs');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const output=testOutput;
+const root={id:'root',isRoot:true,name:'主控',role:'coordinator',status:'waiting'};
+let fixture={runId:'grid-fixture',members:[root],stages:[],posts:[],edges:[],updatedAt:new Date().toISOString()};
+(async()=>{
+ const browser=await chromium.launch(launchOptions);
+ try {
+ const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.EventSource=class{addEventListener(){}}});
+ await page.route('**/api/state',route=>route.fulfill({json:fixture}));
+ await page.goto(pageURL('audit=1&exclude=recruit'));
+ const push=()=>page.evaluate(data=>applyState(data),fixture);
+ const audit=()=>page.locator('#officeStage').evaluate(el=>JSON.parse(el.dataset.liveAudit));
+ await page.waitForFunction(()=>document.querySelector('#officeStage').dataset.roomCount==='1');
+ for(const count of [0,1,3,8]) {
+   fixture.stages=Array.from({length:count},(_,i)=>({id:'stage-'+i,title:'环节'+(i+1)}));await push();
+   assert.equal(await page.locator('#officeStage').getAttribute('data-room-count'),String(count+1));
+   assert.equal(await page.locator('#officeRooms button').count(),count+1);
+   const rooms=JSON.parse(await page.locator('#officeStage').getAttribute('data-rooms'));
+   assert.equal(rooms[0].id,'__control__');
+   rooms.forEach((r,i)=>{assert.equal(Math.sign(r.x),i%2?1:-1);if(i%2)assert.equal(r.z,rooms[i-1].z)});
+   assert.match(await page.locator('#officeSummary').textContent(),new RegExp('主控 \\+ '+count+' 个环节'));
+   await page.getByRole('button',{name:'重置视角',exact:true}).click();
+   await page.waitForTimeout(150);await page.screenshot({path:output+'/grid-'+count+'-stages.png',fullPage:true});
+ }
+ fixture.stages=[{id:'stage-0',title:'功能实现'}];
+ fixture.members=[root,{id:'sleeper',name:'不参与成员',stageId:'stage-0',status:'completed',role:'worker'}];await push();
+ await page.waitForFunction(()=>JSON.parse(document.querySelector('#officeStage').dataset.liveAudit||'{}').nonparticipants?.sleeper?.armed,null,{timeout:15000});
+ root.status='working';await push();
+ await page.waitForFunction(()=>{const r=JSON.parse(document.querySelector('#officeStage').dataset.liveAudit||'{}').root;return r?.slotKind==='executive'&&r.position.every((n,i)=>Math.abs(n-r.target[i])<.05)},null,{timeout:15000});
+ assert.equal((await audit()).root.insideBoss,true);
+ root.status='waiting';await push();
+ await page.waitForFunction(()=>JSON.parse(document.querySelector('#officeStage').dataset.liveAudit||'{}').root?.isWatchingTV,null,{timeout:15000});
+ fixture.members.push({id:'recruit',name:'新同事',stageId:'stage-0',status:'waiting',role:'worker'});await push();
+ await page.waitForTimeout(600);
+ const sleeping=(await audit()).nonparticipants.sleeper;
+ assert.equal(sleeping.awakeFramesAfterSleep,0);assert.equal(sleeping.positionChanges,0);assert.equal(sleeping.targetChanges,0);
+ await page.locator('#officeRooms button').first().click();assert.equal(await page.locator('#officeRooms button').first().getAttribute('aria-pressed'),'true');
+ await page.screenshot({path:output+'/control-focus.png',fullPage:true});
+ await page.getByRole('button',{name:'重置视角',exact:true}).click();assert.equal(await page.locator('#officeRooms [aria-pressed="true"]').count(),0);
+ await page.getByRole('button',{name:'暂停动画',exact:true}).click();
+ await page.waitForTimeout(600);
+ const held=(await audit()).participants.recruit.position;await page.waitForTimeout(700);
+ assert.deepEqual((await audit()).participants.recruit.position,held);
+ await page.getByRole('button',{name:'继续动态',exact:true}).click();
+ await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.screenshot({path:output+'/grid-mobile.png',fullPage:true});
+ await page.emulateMedia({reducedMotion:'reduce'});await page.waitForTimeout(100);
+ assert.equal(await page.locator('#officeStage').getAttribute('data-animation-state'),'reduced-motion');
+ assert.deepEqual(errors,[]);
+ fs.writeFileSync(output+'/grid-browser.json',JSON.stringify({passed:true,checks:['control first with 0/1/3/8 stages','two-column row order','consistent counts/navigation','no independent lobby','work/rest transitions inside control cell','recruitment does not wake or move sleeping peer','control focus and overview reset','pause freezes recruitment position','390px no overflow','reduced motion'],sleeping,errors},null,2));
+ console.log('Grid browser checks passed');
+ } finally {await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});
