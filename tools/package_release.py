@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import tempfile
 import zipfile
@@ -11,7 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_FILES = (
-    'PUBLISHING.md', 'LICENSE.example', 'THIRD_PARTY_NOTICES.md', 'docs/releases/v1.1.0.md',
+    'PUBLISHING.md', 'LICENSE.example', 'THIRD_PARTY_NOTICES.md',
+    'docs/releases/v1.1.0.md', 'docs/releases/v1.2.0.md', 'docs/releases/v1.3.0.md', 'docs/releases/v1.3.1.md', '.ferryignore',
     'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
     'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs',
     'VERSION', 'RELEASE.json', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
@@ -22,6 +24,7 @@ RELEASE_FILES = (
     'assets/vendor/three/LICENSE', 'assets/vendor/three/addons/controls/OrbitControls.js',
     'references/dashboard.md', 'references/shared-board.md', 'references/host-wake-bridge.js',
     'scripts/swarm_board.py', 'scripts/swarm_bus.py', 'scripts/swarm_dispatch.py',
+    'scripts/swarm_batch.py', 'tests/test_swarm_batch.py', 'tests/test_runtime_recovery.py',
     'docs/images/factory-overview.jpg', 'docs/images/shared-board.jpg',
     'tests/test_stage_metadata.py', 'tests/office-layout.mjs', 'tests/test_release_package.py',
 )
@@ -144,12 +147,55 @@ def build_release(root=ROOT, output_dir=None, source=False):
             'bytes': output.stat().st_size, 'sha256': digest}
 
 
+def install_local(root, destination, store):
+    root, destination, store = Path(root).resolve(), Path(destination), Path(store).resolve()
+    version, _, _, payload = release_payload(root)
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in sorted(payload.items())}
+    fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+    snapshot = store / (version + '-' + fingerprint[:20])
+    if destination.is_symlink():
+        previous = destination.resolve()
+        if previous != root and previous.parent != store:
+            raise ValueError('existing skill link belongs to another installation')
+    elif destination.exists():
+        raise ValueError('existing skill directory belongs to another installation')
+    store.mkdir(parents=True, exist_ok=True)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not snapshot.exists():
+        with tempfile.TemporaryDirectory(dir=store) as temp:
+            staged = Path(temp) / 'skill'
+            for name, data in payload.items():
+                file = staged / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(data)
+                if name.endswith('.py'):
+                    file.chmod(0o755)
+            try:
+                staged.rename(snapshot)
+            except OSError:
+                if not snapshot.is_dir():
+                    raise
+    if (release_payload(snapshot)[3] != payload
+            or set(snapshot.rglob('SKILL.md')) != {snapshot / 'SKILL.md'}):
+        raise ValueError('installed snapshot differs from the checked skill')
+    # Do not expose a second discoverable skill while preparing the new link.
+    with tempfile.TemporaryDirectory(dir=destination.parent.parent) as temp:
+        link = Path(temp) / 'entry'
+        link.symlink_to(snapshot, target_is_directory=True)
+        os.replace(link, destination)
+    return {'installed': str(destination), 'snapshot': str(snapshot), 'version': version}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', action='store_true', help='Export a GitHub-ready source handoff without Git history or local data')
     parser.add_argument('--check', action='store_true', help='Validate the complete source scope without publishing files')
+    parser.add_argument('--install-local', action='store_true', help='Install a checked single-entry skill snapshot')
     args = parser.parse_args()
-    if args.check:
+    if args.install_local:
+        print(json.dumps(install_local(ROOT, Path.home() / '.agents/skills/swarm',
+                                       Path.home() / '.local/share/swarm-factory/installs'), ensure_ascii=False))
+    elif args.check:
         version, _, _, payload = release_payload()
         print(json.dumps({'version': version, 'files': len(payload), 'ready': True}))
     else:

@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from swarm_bus import Bus, now
 
+MAX_ATTEMPTS = 3
+
 
 def read(path):
     try:
@@ -23,6 +25,14 @@ def stamp(value):
         return 0
 
 
+def eligible(notice, tick):
+    if notice is None:
+        return True
+    attempts = notice.get('attempts', 1)
+    return (notice.get('status') == 'error' and 0 < attempts < MAX_ATTEMPTS
+            and tick >= stamp(notice.get('at')) + 2 ** attempts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', required=True)
@@ -31,23 +41,27 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     wait = commands.add_parser('wait')
     wait.add_argument('--timeout', type=float, default=4)
-    check = commands.add_parser('check', help='Recheck at most eight jobs immediately before root notification')
-    check.add_argument('--jobs', required=True, help='JSON list of eventId/targetId pairs from wait')
+    for name in ('check', 'reserve'):
+        check = commands.add_parser(name, help='Recheck at most eight jobs before root notification')
+        check.add_argument('--jobs', required=True, help='JSON list of eventId/targetId pairs from wait')
+    retry = commands.add_parser('retry-notice', help='Restore a queued notification after verifying no dispatch is in flight')
+    retry.add_argument('--event', required=True)
+    retry.add_argument('--target', required=True)
     mark = commands.add_parser('mark')
     mark.add_argument('--event', required=True)
     mark.add_argument('--target', required=True)
     mark.add_argument('--status', choices=['accepted', 'unknown', 'error'], required=True)
     mark.add_argument('--error', default='')
+    mark.add_argument('--reserved', action='store_true', help='Finish this owner’s durable send reservation')
     commands.add_parser('stop')
     args = parser.parse_args()
     bus = Bus(args.workspace, args.thread_id)
     bridge_path, notices = bus.root / 'bridge.json', bus.root / 'notifications.json'
-    if args.command == 'mark':
+    if args.command in ('mark', 'retry-notice'):
         with bus._lock():
             lease = read(bridge_path)
             age = time.time() - stamp(lease.get('at', ''))
-            if lease.get('owner') != args.owner or lease.get('threadId') != args.thread_id or lease.get('status') != 'online' or not 0 <= age < 15:
-                raise SystemExit('Only the current live bridge owner can record notifications')
+            live = lease.get('threadId') == args.thread_id and lease.get('status') == 'online' and 0 <= age < 15
             try:
                 event = bus._load(args.event)
             except (OSError, ValueError):
@@ -55,7 +69,30 @@ def main():
             if not event or args.target not in event.get('to', []):
                 raise SystemExit('Notification target is not a real recipient')
             state = read(notices)
-            state[args.event + ':' + args.target] = dict(status=args.status, at=now(), error=args.error[:1000])
+            key = args.event + ':' + args.target
+            previous = state.get(key, {})
+            if args.command == 'retry-notice':
+                if event['delivery'][args.target]['status'] != 'queued':
+                    raise SystemExit('Only queued delivery can be retried')
+                if live and previous.get('status') == 'sending' and previous.get('owner') == lease.get('owner'):
+                    raise SystemExit('A live bridge still owns this notification')
+                state.pop(key, None)
+                bus._atomic(notices, state)
+                print(json.dumps({'restored': True}))
+                return
+            if args.reserved:
+                # Host calls can outlast the heartbeat. Record only the attempt
+                # this owner actually reserved, even if another bridge took over.
+                if previous.get('status') != 'sending' or previous.get('owner') != args.owner:
+                    raise SystemExit('Send reservation no longer belongs to this owner')
+            elif lease.get('owner') != args.owner or not live:
+                raise SystemExit('Only the current live bridge owner can record notifications')
+            elif previous.get('status') == 'sending' and previous.get('owner') != args.owner:
+                raise SystemExit('Another bridge owns the send reservation')
+            attempts = previous.get('attempts', int(bool(previous)))
+            if previous.get('status') != 'sending':
+                attempts += 1  # supports bridges that predate reserve
+            state[key] = dict(status=args.status, at=now(), attempts=attempts, error=args.error[:1000])
             bus._atomic(notices, state)
         print(json.dumps({'recorded': True, 'status': args.status}))
         return
@@ -66,7 +103,7 @@ def main():
                 bus._atomic(bridge_path, dict(status='offline', at=now(), threadId=args.thread_id, owner=args.owner))
         print(json.dumps({'stopped': True}))
         return
-    if args.command == 'check':
+    if args.command in ('check', 'reserve'):
         jobs = json.loads(args.jobs)
         if not isinstance(jobs, list) or len(jobs) > 8 or any(
                 not isinstance(j, dict) or not isinstance(j.get('eventId'), str) or
@@ -75,6 +112,7 @@ def main():
         wanted = {(j['eventId'], j['targetId']) for j in jobs}
     else:
         wanted = None
+    event_ids = {ident for ident, _ in wanted} if wanted is not None else None
     deadline = time.monotonic() + (min(10, max(0, args.timeout)) if args.command == 'wait' else 0)
     # Explicit native claims are excluded by the real queue read, even across
     # helper restarts. The existing grace remains only for unclaimed legacy posts.
@@ -88,10 +126,31 @@ def main():
             bus._atomic(bridge_path, dict(status='online', at=now(), threadId=args.thread_id, owner=args.owner,
                                          mode='host-cell', coalesceSeconds=6, lifecycle='valid only while host cell and tool context remain active'))
             sent = read(notices)
-        pending = [item for item in bus.pending_wakes(include_claimed=False) if item['eventId'] + ':' + item['targetId'] not in sent]
+        pending = [item for item in bus.pending_wakes(include_claimed=False, include_text=False, event_ids=event_ids)
+                   if eligible(sent.get(item['eventId'] + ':' + item['targetId']), time.time())]
         tick = time.monotonic()
         if wanted is not None:
             pending = [p for p in pending if (p['eventId'], p['targetId']) in wanted]
+            if args.command == 'reserve':
+                with bus._lock():
+                    if read(bridge_path).get('owner') != args.owner:
+                        print(json.dumps({'owned': False, 'pending': []}))
+                        return
+                    sent = read(notices)
+                    reserved = []
+                    for job in pending:
+                        key = job['eventId'] + ':' + job['targetId']
+                        old = sent.get(key)
+                        row = bus._load(job['eventId'])
+                        target = job['targetId']
+                        if (eligible(old, time.time()) and row['delivery'][target]['status'] == 'queued'
+                                and not bus.native_claim_active(row, target)):
+                            sent[key] = dict(status='sending', owner=args.owner, at=now(),
+                                             attempts=1 + (old.get('attempts', 1) if old else 0))
+                            reserved.append(job)
+                    if reserved:
+                        bus._atomic(notices, sent)
+                    pending = reserved
             print(json.dumps({'owned': True, 'pending': pending[:8]}, ensure_ascii=False, separators=(',', ':')))
             return
         for item in pending:
@@ -101,8 +160,8 @@ def main():
             # acknowledgements made while the batch was being collected.
             keys = {(p['eventId'], p['targetId']) for p in pending}
             sent = read(notices)
-            current = [p for p in bus.pending_wakes(include_claimed=False) if (p['eventId'], p['targetId']) in keys
-                       and p['eventId'] + ':' + p['targetId'] not in sent]
+            current = [p for p in bus.pending_wakes(include_claimed=False, include_text=False) if (p['eventId'], p['targetId']) in keys
+                       and eligible(sent.get(p['eventId'] + ':' + p['targetId']), time.time())]
             if current:
                 print(json.dumps({'owned': True, 'pending': current[:8]}, ensure_ascii=False, separators=(',', ':')))
                 return

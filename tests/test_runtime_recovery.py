@@ -1,0 +1,189 @@
+"""Regression tests for native telemetry, durable dispatch and bounded handoffs."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from swarm_batch import usage
+from swarm_board import Board
+from swarm_bus import Bus, MAX_JOURNAL_READ
+
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.workspace = Path(temporary.name).resolve()
+        self.sessions = self.workspace / 'sessions'
+        self.day = self.sessions / '2026/11/28'
+        self.day.mkdir(parents=True)
+        self.roster = [{'id': 'r', 'path': '/root', 'parentId': None},
+                       {'id': 'lead', 'path': '/root/lead', 'parentId': 'r'},
+                       {'id': 'worker', 'path': '/root/lead/worker', 'parentId': 'lead'}]
+        self.bus = Bus(self.workspace, 'r')
+
+    def row(self, sec, kind, payload):
+        return {'timestamp': f'2026-11-28T00:00:{sec:02d}Z', 'type': kind, 'payload': payload}
+
+    def session(self, ident, parent, sec, rows=(), **fields):
+        meta = dict(id=ident, parent_thread_id=parent, agent_path='/root/' + ident, **fields)
+        path = self.day / (ident + '.jsonl')
+        path.write_text(''.join(json.dumps(r) + '\n' for r in [self.row(sec, 'session_meta', meta), *rows]))
+        return path
+
+    def response(self, sec, rid, n):
+        counts = dict(input_tokens=n, cached_input_tokens=0, output_tokens=0, reasoning_output_tokens=0)
+        return self.row(sec, 'token_usage_record', dict(response_id=rid, usage=counts))
+
+    def snapshot(self, sec, n):
+        counts = dict(input_tokens=n, cached_input_tokens=0, output_tokens=0, reasoning_output_tokens=0)
+        return self.row(sec, 'event_msg', dict(type='token_count', info=dict(total_token_usage=counts,
+                                                                           last_token_usage=counts)))
+
+    def test_tree_window_and_native_source_variants(self):
+        start = self.row(10, '', {})['timestamp']
+        self.session('r', None, 0, [self.response(9, 'old', 100), self.snapshot(11, 100)])
+        self.session('lead', 'r', 1)
+        duplicate = self.response(14, 'second', 50)
+        self.session('worker', 'lead', 2, [self.response(13, 'first', 80), duplicate, duplicate])
+        self.session('inactive', 'r', 3)
+        for source in ['compact', 'review', 'memory_consolidation']:
+            self.session(source, None, 1, source={'subagent': source})
+        board = Board(self.sessions, 'r', start, self.workspace)
+        board.refresh()
+        self.assertEqual({m['id'] for m in board.state['members']}, {'r', 'lead', 'worker'})
+        totals = board.state['totals']
+        self.assertEqual((totals['turns'], totals['inputTokens'], totals['usageEstimated']), (2, 130, False))
+        board.refresh()
+        self.assertEqual(board.state['totals'], totals)
+
+    def test_mixed_log_coverage_and_snapshot_estimate(self):
+        start, end = [self.row(t, '', {})['timestamp'] for t in [10, 20]]
+        a = self.session('r', None, 0, [self.response(13, 'one', 30), self.snapshot(14, 30)])
+        b = self.session('lead', 'r', 2, [self.snapshot(14, 40)])
+        idle = self.session('worker', 'lead', 3)
+        result = usage([str(a), str(b), str(idle)], start, end)
+        self.assertFalse(result['reliable'])
+        self.assertFalse(result['ok'])
+        self.assertEqual((result['responses'], result['input']), (1, 30))
+        self.assertEqual([row['status'] for row in result['coverage']], ['responses', 'snapshot_only', 'no_activity'])
+        board = Board(self.sessions, 'r', start, self.workspace)
+        board.refresh()
+        self.assertTrue(board.state['totals']['usageEstimated'])
+        self.assertEqual(board.state['totals']['inputTokens'], 70)
+        with a.open('a') as stream:
+            stream.write(json.dumps(self.snapshot(15, 60)) + '\n')
+        self.assertEqual(usage([str(a)], start, end)['coverage'][0]['status'], 'partial')
+
+    def bridge(self, owner, *args, success=True):
+        command = [sys.executable, str(ROOT / 'scripts/swarm_dispatch.py'), '--workspace', str(self.workspace),
+                   '--thread-id', 'r', '--owner', owner, *args]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if not success:
+            self.assertNotEqual(result.returncode, 0)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_failed_notifications_survive_restart_backoff_and_do_not_rewake_receipts(self):
+        event = self.bus.publish('human', 'handoff', ['worker'], [], self.roster)
+        args = ['--event', event['id'], '--target', 'worker']
+        jobs = json.dumps([dict(eventId=event['id'], targetId='worker')])
+        notices = self.bus.root / 'notifications.json'
+        for attempt in range(1, 4):
+            owner = str(attempt)
+            reserved = self.bridge(owner, 'reserve', '--jobs', jobs)['pending']
+            self.assertEqual(len(reserved), 1)
+            self.assertEqual(reserved[0]['route'], dict(kind='relay', nextHopId='lead',
+                                                        nextHopPath='/root/lead', directParentId='lead'))
+            self.assertFalse(self.bridge(owner, 'reserve', '--jobs', jobs)['pending'])
+            self.bridge(owner, 'mark', *args, '--status', 'error')
+            self.assertFalse(self.bridge(owner, 'check', '--jobs', jobs)['pending'])
+            self.bridge(owner, 'stop')
+            data = json.loads(notices.read_text())
+            entry = data[event['id'] + ':worker']
+            self.assertEqual(entry['attempts'], attempt)
+            entry['at'] = self.row(0, '', {})['timestamp'].replace('2026', '2000')
+            self.bus._atomic(notices, data)
+        self.assertFalse(self.bridge('new', 'check', '--jobs', jobs)['pending'])
+        for status in ['unknown', 'accepted']:
+            self.bridge('operator', 'retry-notice', *args)
+            self.assertTrue(self.bridge('new', 'reserve', '--jobs', jobs)['pending'])
+            self.bridge('operator', 'retry-notice', *args, success=False)
+            self.bridge('new', 'mark', *args, '--status', status)
+            self.assertFalse(self.bridge('new', 'check', '--jobs', jobs)['pending'])
+        self.bus.ack(event['id'], 'worker', 'dispatched')
+        self.bus.ack(event['id'], 'worker', 'received')
+        self.bridge('operator', 'retry-notice', *args, success=False)
+        self.assertFalse(self.bus.pending_wakes())
+
+    def test_existing_queue_survives_both_history_limits_and_status_transitions(self):
+        first = self.bus.publish('human', 'old handoff', ['worker', 'lead'], [], self.roster)
+        self.bus.ack(first['id'], 'lead', 'received')
+        # Build a pre-index journal with real public posts. The old delivery must
+        # survive both the byte cap and the row cap on its first indexed read.
+        for i in range(2001):
+            self.bus.publish('human', 'public-' + str(i) + ' ' + 'x' * 4200, [], [], self.roster)
+        self.assertGreater(self.bus.journal.stat().st_size, MAX_JOURNAL_READ)
+        self.assertNotIn(first['id'], {row['id'] for row in self.bus.events(limit=2000)})
+        new_bus = Bus(self.workspace, 'r')
+        self.assertEqual([(j['eventId'], j['targetId']) for j in new_bus.pending_wakes()], [(first['id'], 'worker')])
+        self.assertEqual(new_bus.inbox('worker', ident=first['id'])['events'][0]['status'], 'queued')
+        self.assertEqual(len(new_bus.inbox('worker')['events']), 10)
+        self.assertEqual(len(new_bus.inbox('worker', after=first['id'], limit=2)['events']), 2)
+        new_bus.ack(first['id'], 'worker', 'error')
+        self.assertFalse(new_bus.pending_wakes())
+        new_bus.ack(first['id'], 'worker', 'queued')
+        self.assertEqual(len(self.bus.pending_wakes()), 1)
+        new_bus.ack(first['id'], 'worker', 'received')
+        self.assertFalse(self.bus.pending_wakes())
+
+    def test_delayed_host_result_finishes_only_its_reserved_attempt(self):
+        event = self.bus.publish('human', 'handoff', ['worker'], [], self.roster)
+        jobs = json.dumps([dict(eventId=event['id'], targetId='worker')])
+        args = ['--event', event['id'], '--target', 'worker']
+        self.bridge('first', 'reserve', '--jobs', jobs)
+        lease_path = self.bus.root / 'bridge.json'
+        lease = json.loads(lease_path.read_text())
+        lease['at'] = '2000-01-01T00:00:00Z'
+        self.bus._atomic(lease_path, lease)
+        self.assertFalse(self.bridge('next', 'check', '--jobs', jobs)['pending'])
+        self.bridge('next', 'mark', '--reserved', *args, '--status', 'error', success=False)
+        self.bridge('first', 'mark', '--reserved', *args, '--status', 'error')
+        self.bridge('operator', 'retry-notice', *args)
+        self.assertTrue(self.bridge('next', 'reserve', '--jobs', jobs)['pending'])
+        self.bridge('first', 'mark', '--reserved', *args, '--status', 'accepted', success=False)
+
+    def test_two_thousand_pending_targets_preserve_order_after_partial_drain(self):
+        ids = [self.bus.publish('human', str(i), ['worker'], [], self.roster)['id'] for i in range(2005)]
+        self.assertEqual([j['eventId'] for j in self.bus.pending_wakes(include_text=False)], ids)
+        for ident in ids[:8]:
+            self.bus.ack(ident, 'worker', 'received')
+        restarted = Bus(self.workspace, 'r')
+        self.assertEqual([j['eventId'] for j in restarted.pending_wakes(include_text=False)], ids[8:])
+        self.assertEqual([j['eventId'] for j in restarted.pending_wakes(event_ids=[ids[0], ids[-1]])], ids[-1:])
+
+    def test_scoped_config_survives_legacy_writer_and_restart(self):
+        for ident in ['a', 'b']:
+            self.session(ident, None, 0)
+            self.session(ident + 'w', ident, 1)
+        start = self.row(0, '', {})['timestamp']
+        a, b = [Board(self.sessions, ident, start, self.workspace) for ident in ['a', 'b']]
+        legacy = self.workspace / 'work/swarm/dashboard-members.json'
+        def config(ident):
+            return dict(threadId=ident, members={ident + 'w': dict(employment='dismissed')})
+        legacy.write_text(json.dumps(config('a')))
+        a.refresh()
+        legacy.write_text(json.dumps(config('b')))
+        b.refresh()
+        a = Board(self.sessions, 'a', start, self.workspace)
+        a.refresh()
+        self.assertEqual(a.state['totals']['dismissed'], 1)
+        Path(a.state['sharedBoard']['membersFile']).write_text(json.dumps(dict(threadId='a', members={})))
+        a.refresh()
+        b.refresh()
+        self.assertEqual([a.state['totals']['dismissed'], b.state['totals']['dismissed']], [0, 1])

@@ -46,7 +46,9 @@ export function planOffice(stages, reservations = new Map()) {
       let slot = 0; while (occupied.has(slot)) slot++;
       slots.set(String(member.id), slot);
     }
-    const capacity = Math.max(stage.seatCount || 0, ...[...slots.values()].map(slot => slot + 1), 0);
+    // Every built workflow room starts furnished, even on a cache-free first visit.
+    // Capacity is inventory, independent of occupants; the control cell has its own desk/TV.
+    const capacity = Math.max(stage.isControl ? 0 : 3, stage.seatCount || 0, ...[...slots.values()].map(slot => slot + 1), 0);
     const rows = Math.max(1, Math.ceil(capacity / 3));
     return { ...stage, index, x: (index % 2 ? 1 : -1) * (hallway / 2 + roomWidth / 2), w: roomWidth,
       seatCount: capacity, seats: [], d: 6.2 + (rows - 1) * deskDZ, color: STAGE_COLORS[index % STAGE_COLORS.length], slots, stations: new Map() };

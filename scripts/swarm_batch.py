@@ -1,0 +1,634 @@
+#!/usr/bin/env python3
+"""Small local batch checks and immutable seals; never runs a model or spec command."""
+import argparse
+import contextlib
+import datetime as dt
+try:
+    import fcntl
+except ImportError:  # Windows: emulate the single exclusive lock with msvcrt
+    fcntl = None
+    import msvcrt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+from collections import Counter
+
+NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)  # symlink-open guard; absent on Windows
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encoded(value):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key')
+        result[key] = value
+    return result
+
+
+def parsed(data):
+    return json.loads(data, object_pairs_hook=unique_object)
+
+
+def relative(value):
+    if not isinstance(value, str) or not value or '\\' in value:
+        raise ValueError('expected a relative POSIX path')
+    p = Path(value)
+    if p.is_absolute() or any(part in {'', '.', '..'} for part in value.split('/')):
+        raise ValueError('path traversal or absolute path rejected')
+    return p
+
+
+def confined(base, value):
+    p = base / relative(value)
+    for item in [p, *p.parents]:
+        if item == base:
+            break
+        if item.is_symlink():
+            raise ValueError('symlink path rejected')
+    if not p.resolve().is_relative_to(base):
+        raise ValueError('path escapes declared directory')
+    return p
+
+
+def workspace_path(value):
+    p = Path(value).absolute()
+    if any(item.is_symlink() for item in [p, *p.parents]):
+        raise ValueError('workspace symlink rejected')
+    if not p.is_dir():
+        raise ValueError('workspace must exist')
+    return p.resolve()
+
+
+class Batch:
+    def __init__(self, workspace, run_dir):
+        self.workspace = workspace_path(workspace)
+        self.run = confined(self.workspace, run_dir)
+        if self.run == self.workspace:
+            raise ValueError('run must be an isolated subdirectory')
+
+    @contextlib.contextmanager
+    def lock(self):
+        self.run.mkdir(parents=True, exist_ok=True)
+        lock = confined(self.run, '.batch.lock')
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            else:  # Windows: byte-range lock; closing the fd releases it
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            yield
+        finally:
+            os.close(fd)
+
+    def specification(self, name):
+        path = confined(self.workspace, name)
+        if not path.is_relative_to(self.run) or path == self.run / 'prepared.json':
+            raise ValueError('spec must be inside run directory')
+        raw = path.read_bytes()
+        spec = parsed(raw)
+        if not isinstance(spec, dict) or set(spec) - {'schema', 'sources', 'artifacts', 'equivalent', 'required_checks'} or spec.get('schema') != 1:
+            raise ValueError('invalid spec schema or unknown fields')
+        checks = spec.get('required_checks')
+        if not isinstance(checks, list) or not checks or any(not isinstance(c, str) or not c.strip() for c in checks) or len(set(checks)) != len(checks):
+            raise ValueError('required_checks must be nonempty unique strings')
+        sources, artifacts = spec.get('sources'), spec.get('artifacts')
+        if not isinstance(sources, list) or not sources or not isinstance(artifacts, list) or not artifacts:
+            raise ValueError('sources and artifacts must be nonempty lists')
+        if any(not isinstance(s, str) for s in sources) or len(set(sources)) != len(sources):
+            raise ValueError('source paths must be unique strings')
+        for source in sources:
+            src = confined(self.workspace, source)
+            if src.is_relative_to(self.run) or not src.is_file():
+                raise ValueError('sources must be regular protected files outside run')
+        paths = []
+        for item in artifacts:
+            if not isinstance(item, dict) or set(item) - {'path', 'author', 'format', 'sha256'}:
+                raise ValueError('invalid artifact fields')
+            p = relative(item.get('path'))
+            if len(p.parts) < 2 or p.parts[0] != 'candidates':
+                raise ValueError('artifacts must live under candidates/')
+            confined(self.run, item['path'])
+            if not isinstance(item.get('author'), str) or not item['author'].strip():
+                raise ValueError('artifact author required')
+            if item.get('format') not in {'md', 'txt', 'utf8', 'json'}:
+                raise ValueError('unsupported artifact format')
+            if 'sha256' in item and not valid_hash(item['sha256']):
+                raise ValueError('invalid expected sha256')
+            paths.append(item['path'])
+        if len(set(paths)) != len(paths):
+            raise ValueError('artifact paths must be unique')
+        pairs = spec.get('equivalent', [])
+        if not isinstance(pairs, list):
+            raise ValueError('equivalent must be a list')
+        for pair in pairs:
+            if not isinstance(pair, list) or len(pair) != 2 or any(p not in paths for p in pair):
+                raise ValueError('equivalent pairs must name two declared artifacts')
+        return spec, digest(raw)
+
+    def prepare(self, name, handoff=False, brief=None, *, dispatch=False):
+        handoff = handoff or dispatch
+        with self.lock():
+            spec, spec_sha = self.specification(name)
+            state = {'schema': 1, 'spec_path': name, 'spec_sha256': spec_sha, 'spec': spec,
+                     'sources': {p: digest(confined(self.workspace, p).read_bytes()) for p in spec['sources']}}
+            target = confined(self.run, 'prepared.json')
+            existed = target.exists()
+            if existed:
+                if parsed(target.read_bytes()) != state:
+                    raise ValueError('prepared inputs changed; use a new run directory')
+            elif confined(self.run, 'sealed').exists():
+                raise ValueError('existing seal without preparation')
+            result = {'ok': True, 'prepared': True, 'idempotent': existed}
+            if brief and (not handoff or brief not in state['sources']):
+                raise ValueError('handoff brief must be a declared frozen source')
+            if handoff:
+                candidates = confined(self.run, 'candidates')
+                if any(p.is_symlink() or not p.is_dir() for p in candidates.rglob('*')) or (
+                        any(confined(self.run, a['path']).exists() for a in spec['artifacts']) or
+                        confined(self.run, 'sealed').exists() or any(confined(self.run, 'approvals').glob('*'))):
+                    raise ValueError('handoff requires a fresh batch with no candidates or approvals')
+                packet = {'schema': 1, 'phase': 'prepared', 'workspace': str(self.workspace),
+                          'run_dir': str(self.run), 'spec': str(confined(self.workspace, name)),
+                          'spec_sha256': spec_sha, 'prepared': str(target),
+                          'prepared_sha256': digest(encoded(state))}
+                if brief:
+                    packet['brief'] = str(confined(self.workspace, brief))
+                path = confined(self.run, 'handoff.json')
+                if path.exists() and path.read_bytes() != encoded(packet):
+                    raise ValueError('handoff already exists with different inputs')
+                result['handoff'] = str(path)
+            if not existed:
+                atomic_file(target, encoded(state))
+            if handoff and not path.exists():
+                atomic_file(path, encoded(packet))
+            if dispatch:
+                # Return the validated specification, never the bodies of its sources.
+                result['spec'] = spec
+                result['spec_sha256'] = spec_sha
+                if brief:
+                    result['brief'] = brief
+            return result
+
+    def inspect(self):
+        state_data = confined(self.run, 'prepared.json').read_bytes()
+        state = parsed(state_data)
+        spec, spec_sha = self.specification(state['spec_path'])
+        if spec != state['spec'] or spec_sha != state['spec_sha256']:
+            raise ValueError('spec changed after prepare')
+        snapshots = {'preparation.json': state_data}
+        source_hashes, artifact_hashes = {}, {}
+        for source in spec['sources']:
+            data = confined(self.workspace, source).read_bytes()
+            source_hashes[source] = digest(data)
+            snapshots['sources/' + source] = data
+        if source_hashes != state['sources']:
+            raise ValueError('protected source changed after prepare')
+        texts = {}
+        for artifact in spec['artifacts']:
+            name = artifact['path']
+            path = confined(self.run, name)
+            if any(os.path.samefile(path, confined(self.workspace, src)) for src in spec['sources']):
+                raise ValueError('candidate aliases protected source')
+            data = path.read_bytes()
+            text = data.decode('utf-8')
+            if not text.strip() or '\x00' in text:
+                raise ValueError('artifact must be nonempty UTF-8 without NUL')
+            if artifact['format'] == 'json':
+                parsed(data)
+            artifact_hashes[name] = digest(data)
+            if 'sha256' in artifact and artifact['sha256'] != artifact_hashes[name]:
+                raise ValueError('artifact expected sha256 mismatch')
+            texts[name] = text
+            snapshots['artifacts/' + name] = data
+        for left, right in spec.get('equivalent', []):
+            if plain(texts[left]) != plain(texts[right]):
+                raise ValueError(f'declared text equivalence failed: {left} <> {right}')
+        binding = {'spec_sha256': spec_sha, 'sources': source_hashes, 'artifacts': artifact_hashes}
+        return binding, snapshots, spec
+
+    def _save_binding(self, binding):
+        data = encoded(binding)
+        path = confined(self.run, 'review-bindings/' + digest(data) + '.json')
+        path.parent.mkdir(exist_ok=True)
+        write_identical_or_new(path, data)
+        return path
+
+    def check(self, save_binding=False):
+        binding, _, _ = self.inspect()
+        if save_binding:
+            with self.lock():
+                path = self._save_binding(binding)
+            return {'ok': True, 'mechanical': 'pass', 'binding_path': str(path)}
+        return {'ok': True, 'mechanical': 'pass', 'binding': binding}
+
+    def review_input(self):
+        with self.lock():
+            binding, snapshots, spec = self.inspect()
+            groups = {}
+            external = []
+            for name, data in snapshots.items():
+                if name == 'preparation.json':
+                    continue
+                if b'\x00' in data:
+                    external.append(name)
+                    continue
+                try:
+                    text = data.decode('utf-8')
+                except UnicodeDecodeError:
+                    external.append(name)
+                    continue
+                head, newline, body = text.partition('\n')
+                groups.setdefault(body, {})[name] = head + newline
+            path = self._save_binding(binding)
+            return {'ok': True, 'binding_id': path.stem, 'checks': spec['required_checks'],
+                    'documents': [{'heads': heads, 'body': body} for body, heads in groups.items()],
+                    'read_separately': external}
+
+    def approve(self, binding_id, reviewer, passed, report, approval):
+        with self.lock():
+            binding, _, spec = self.inspect()
+            data = encoded(binding)
+            if not valid_hash(binding_id) or digest(data) != binding_id:
+                raise ValueError('stale review binding')
+            if confined(self.run, 'review-bindings/' + binding_id + '.json').read_bytes() != data:
+                raise ValueError('review binding file changed')
+            if not reviewer.strip() or reviewer in {a['author'] for a in spec['artifacts']}:
+                raise ValueError('independent reviewer required')
+            if sorted(passed) != sorted(spec['required_checks']):
+                raise ValueError('explicit pass for every frozen check required')
+            if report == approval or any(relative(n).parts[0] != 'approvals' for n in (report, approval)):
+                raise ValueError('separate report and approval under approvals/ required')
+            evidence = confined(self.run, report).read_bytes()
+            if not evidence.strip():
+                raise ValueError('empty review report')
+            entry = {'binding': binding, 'reviewer': reviewer, 'verdict': 'pass', 'checks': passed,
+                     'evidence': {'path': report, 'sha256': digest(evidence)}}
+            write_identical_or_new(confined(self.run, approval), encoded(entry))
+            return {'ok': True, 'approval': approval}
+
+    def seal(self, approvals, receipt=False):
+        with self.lock():
+            binding, snapshots, spec = self.inspect()
+            authors = {item['author'] for item in spec['artifacts']}
+            if not approvals or len(set(approvals)) != len(approvals):
+                raise ValueError('distinct independent approval files required')
+            reviews = []
+            for name in sorted(approvals):
+                approval_path = confined(self.run, name)
+                if relative(name).parts[0] != 'approvals':
+                    raise ValueError('approvals must live under approvals/')
+                raw = approval_path.read_bytes()
+                approval = parsed(raw)
+                if set(approval) != {'reviewer', 'verdict', 'binding', 'checks', 'evidence'}:
+                    raise ValueError('invalid approval fields')
+                reviewer = approval['reviewer']
+                if not isinstance(reviewer, str) or not reviewer.strip() or reviewer in authors:
+                    raise ValueError('reviewer must differ from every author')
+                if approval['verdict'] != 'pass' or approval['binding'] != binding:
+                    raise ValueError('approval failed or is stale for current sources/artifacts')
+                if not isinstance(approval['checks'], list) or set(approval['checks']) != set(spec['required_checks']):
+                    raise ValueError('complete independent semantic checks required')
+                evidence = approval['evidence']
+                if not isinstance(evidence, dict) or set(evidence) != {'path', 'sha256'}:
+                    raise ValueError('approval evidence path and hash required')
+                report_name = evidence['path']
+                if relative(report_name).parts[0] != 'approvals' or report_name in approvals:
+                    raise ValueError('separate full review report under approvals/ required')
+                report = confined(self.run, report_name).read_bytes()
+                if not report.strip() or digest(report) != evidence['sha256']:
+                    raise ValueError('review evidence hash mismatch or empty report')
+                snapshots['evidence/' + name] = raw
+                snapshots['evidence/' + report_name] = report
+                reviews.append({'reviewer': reviewer, 'approval': 'sealed/files/evidence/' + name,
+                                'report': 'sealed/files/evidence/' + report_name})
+            manifest = {'schema': 1, 'binding': binding, 'approvals': sorted(approvals),
+                        'files': {name: digest(data) for name, data in sorted(snapshots.items())}}
+            target = confined(self.run, 'sealed')
+            existing = target.exists()
+            if existing:
+                self.verify_seal(target, manifest)
+            else:
+                self._publish_seal(target, manifest, snapshots, binding)
+            result = {'ok': True, 'sealed': True, 'idempotent': existing,
+                      'manifest_sha256': digest(encoded(manifest))}
+            if receipt:
+                path = confined(self.run, 'closeout.json')
+                summary = {'schema': 1, 'status': 'sealed', 'manifest': 'sealed/manifest.json',
+                           'manifest_sha256': result['manifest_sha256'], 'reviews': reviews,
+                           'checks': list(spec['required_checks']),
+                           'artifacts': ['sealed/files/artifacts/' + a['path'] for a in spec['artifacts']]}
+                write_identical_or_new(path, encoded(summary))
+                result['receipt'] = str(path)
+            return result
+
+    def _publish_seal(self, target, manifest, snapshots, binding):
+        temp = Path(tempfile.mkdtemp(prefix='.seal-', dir=self.run))
+        try:
+            for name, data in snapshots.items():
+                dest = temp / 'files' / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            (temp / 'manifest.json').write_bytes(encoded(manifest))
+            if self.inspect()[0] != binding:
+                raise ValueError('inputs changed during seal')
+            # Same-run writers are serialized; an existing seal is never replaced.
+            if target.exists():
+                raise ValueError('seal conflict')
+            temp.rename(target)
+        finally:
+            if temp.exists():
+                shutil.rmtree(temp)
+
+    def verify_seal(self, target, manifest):
+        path = confined(self.run, 'sealed/manifest.json')
+        if path.read_bytes() != encoded(manifest):
+            raise ValueError('seal conflicts with current evidence or candidates')
+        expected = {'manifest.json'} | {'files/' + name for name in manifest['files']}
+        actual = set()
+        for path in target.rglob('*'):
+            if path.is_symlink():
+                raise ValueError('symlink in seal')
+            if path.is_file():
+                actual.add(path.relative_to(target).as_posix())
+        if actual != expected:
+            raise ValueError('sealed file set changed')
+        for name, sha in manifest['files'].items():
+            if digest(confined(target, 'files/' + name).read_bytes()) != sha:
+                raise ValueError('sealed content changed')
+
+
+def valid_hash(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
+def write_identical_or_new(path, data):
+    if not path.exists():
+        atomic_file(path, data)
+    elif path.read_bytes() != data:
+        raise ValueError('existing batch record differs: ' + path.name)
+
+
+def atomic_file(target, data):
+    fd, name = tempfile.mkstemp(prefix='.prepare-', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(name, target)  # exclusive publication, never replace existing state
+    finally:
+        os.unlink(name)
+
+
+def plain(text):
+    lines = []
+    for line in text.replace('\r\n', '\n').replace('\r', '\n').splitlines():
+        if line.strip().startswith(('```', '~~~')):
+            continue
+        line = re.sub(r'^\s{0,3}#{1,6}\s+', '', line)
+        for mark in ('**', '__', '*', '_'):
+            line = line.replace(mark, '')
+        lines.append(line.rstrip())
+    return '\n'.join(lines).strip()
+
+
+def instant(value):
+    if not isinstance(value, str):
+        raise ValueError('usage timestamp missing')
+    result = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if result.tzinfo is None:
+        raise ValueError('usage boundaries/timestamps need timezone')
+    return result
+
+
+def tokens(value):
+    if not isinstance(value, dict):
+        raise ValueError('per-response usage missing; snapshots cannot be aggregated')
+    names = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens')
+    counts = [value.get(n) for n in names]
+    if any(type(n) is not int or n < 0 for n in counts):
+        raise ValueError('usage counts missing or invalid')
+    inp, cache, out, reasoning = counts
+    if cache > inp or reasoning > out or value.get('total_tokens', inp + out) != inp + out:
+        raise ValueError('inconsistent per-response usage')
+    return {'input': inp, 'cache': cache, 'noncache': inp - cache, 'output': out,
+            'reasoning': reasoning, 'total': inp + out}
+
+
+def response_entry(payload):
+    rid = payload.get('response_id')
+    if not isinstance(rid, str) or not rid.strip():
+        raise ValueError('unreliable usage: authority response_id missing')
+    primary = payload.get('usage')
+    counts = tokens(primary if primary is not None else payload.get('last_token_usage'))
+    return rid, (counts, int(primary is not None))
+
+
+def merge_response(responses, rid, entry):
+    previous = responses.get(rid)
+    if previous and previous[1] == entry[1] and previous[0] != entry[0]:
+        raise ValueError('unreliable usage: conflicting duplicate response_id')
+    if previous is None or entry[1] > previous[1]:
+        responses[rid] = entry
+        return True
+    return False
+
+
+class UsageCoverage:
+    """Compare observed mirror activity to response signatures without adding mirrors to usage."""
+    def __init__(self):
+        self.mirrors = Counter()
+        self.previous_total = None
+        self.before = None
+
+    @staticmethod
+    def signature(raw):
+        if not isinstance(raw, dict) or 'input_tokens' not in raw or 'output_tokens' not in raw:
+            return None
+        return (raw['input_tokens'], raw.get('cached_input_tokens', 0), raw['output_tokens'])
+
+    def snapshot(self, info, in_window):
+        total = info.get('total_token_usage')
+        if isinstance(total, dict) and total != self.previous_total:
+            self.previous_total = total
+            key = self.signature(info.get('last_token_usage'))
+            if in_window and key != (0, 0, 0):
+                self.mirrors[key] += 1
+
+    def status(self, entries):
+        available = Counter((v['input'], v['cache'], v['output']) for v, _ in entries.values())
+        if self.before is not None:
+            available[self.before] += 1
+        # Mirrors without a last-usage signature cannot establish a response ID.
+        missing = any(key is not None and count > available[key] for key, count in self.mirrors.items())
+        if missing or sum(self.mirrors.values()) > sum(available.values()):
+            return 'partial' if entries else 'snapshot_only'
+        return 'responses' if entries else 'no_activity'
+
+
+def usage(logs, since, until):
+    start, end = instant(since), instant(until)
+    if end <= start:
+        raise ValueError('until must be later than since')
+    responses = {}
+    coverage = []
+    for name in logs:
+        path = Path(name)
+        if not path.is_absolute() or path.is_symlink() or not path.is_file():
+            raise ValueError('usage requires explicit absolute regular log paths')
+        entries = {}
+        observed = UsageCoverage()
+        with path.open(encoding='utf-8') as stream:
+            for line in stream:
+                # Parse record shape, never inspect or emit private text fields.
+                if 'token_usage_record' not in line and 'token_count' not in line:
+                    continue
+                record = parsed(line)
+                payload = record.get('payload', {})
+                if record.get('type') == 'event_msg' and payload.get('type') == 'token_count':
+                    info = payload.get('info') or {}
+                    if isinstance(info, dict) and record.get('timestamp'):
+                        current = instant(record['timestamp'])
+                        if current < end:
+                            observed.snapshot(info, current >= start)
+                    continue
+                if record.get('type') != 'token_usage_record':
+                    continue
+                timestamp = instant(record.get('timestamp'))
+                if timestamp < start:
+                    observed.before = observed.signature(payload.get('usage') or payload.get('last_token_usage'))
+                if not start <= timestamp < end:
+                    continue
+                rid, entry = response_entry(payload)
+                merge_response(entries, rid, entry)
+                merge_response(responses, rid, entry)
+        coverage.append(dict(log=str(path), responses=len(entries), status=observed.status(entries)))
+    complete = all(item['status'] in ('responses', 'no_activity') for item in coverage)
+    if not responses and complete:
+        raise ValueError('unreliable usage: no authoritative per-response records in interval')
+    totals = {key: sum(row[0][key] for row in responses.values()) for key in
+              ('input', 'cache', 'noncache', 'output', 'reasoning', 'total')}
+    return {'ok': complete, 'reliable': complete, 'coverage': coverage, 'responses': len(responses), **totals}
+
+
+def context_route(log, thread_id, through=None, *, fresh_input=24000, max_reuse_input=72000,
+                  min_hit=0.90, max_idle=300, now=None):
+    """Advise the host at an already closed boundary using only owned response counters."""
+    path = Path(log)
+    if not path.is_absolute() or path.is_symlink() or not path.is_file() or not thread_id:
+        raise ValueError('explicit session log and thread ID required')
+    if not 0 < fresh_input <= max_reuse_input or not 0 <= min_hit <= 1 or max_idle < 0:
+        raise ValueError('invalid routing thresholds')
+    now = now or dt.datetime.now(dt.timezone.utc)
+    cutoff = min(now, instant(through)) if through else now
+    entries, times = {}, {}
+    with path.open('rb') as stream:
+        for line in stream:
+            if b'"token_usage_record"' not in line:
+                continue
+            row = json.loads(line)
+            payload = row['payload']
+            if row['type'] != 'token_usage_record' or payload.get('thread_id') != thread_id:
+                continue
+            timestamp = instant(row['timestamp'])
+            if timestamp > cutoff:
+                continue
+            rid, entry = response_entry(payload)
+            merge_response(entries, rid, entry)
+            times[rid] = min(times.get(rid, timestamp), timestamp)
+    if not entries:
+        return {'ok': True, 'route': 'reuse', 'reason': 'no_owned_measurement', 'samples': 0}
+    sample = sorted(entries, key=times.get)[-3:]
+    latest = entries[sample[-1]][0]
+    age = (now - times[sample[-1]]).total_seconds()
+    counts = [entries[k][0] for k in sample]
+    hit = sum(c['cache'] for c in counts) / max(1, sum(c['input'] for c in counts))
+    last_hit = latest['cache'] / max(1, latest['input'])
+    if latest['input'] <= fresh_input:
+        route, reason = 'reuse', 'already_short'
+    elif latest['input'] > max_reuse_input:
+        route, reason = 'fresh', 'long_context'
+    elif age > max_idle:
+        route, reason = 'fresh', 'old_observation'
+    elif min(hit, last_hit) < min_hit:
+        route, reason = 'fresh', 'low_cache_hit'
+    else:
+        route, reason = 'reuse', 'recent_warm_context'
+    return {'ok': True, 'route': route, 'reason': reason, 'samples': len(sample),
+            'latest_input': latest['input'], 'latest_hit': last_hit, 'sample_hit': hit, 'age_seconds': age}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    for name in ('prepare', 'check', 'review-input', 'approve', 'seal'):
+        p = sub.add_parser(name)
+        p.add_argument('--workspace', required=True)
+        p.add_argument('--run-dir', required=True)
+        if name == 'prepare':
+            p.add_argument('--spec', required=True)
+            p.add_argument('--handoff', action='store_true', help='Write a small first-dispatch packet in a fresh batch')
+            p.add_argument('--dispatch', action='store_true', help='Prepare a fresh batch and return its frozen assignment spec to the incoming coordinator')
+            p.add_argument('--brief', help='Optional workspace-relative task brief listed in spec.sources')
+        if name == 'seal':
+            p.add_argument('--approval', action='append', required=True)
+            p.add_argument('--receipt', action='store_true', help='Write the delivery ledger from the verified seal')
+        if name == 'check':
+            p.add_argument('--save-binding', action='store_true', help='Return a path to the immutable version binding')
+        if name == 'approve':
+            for flag in ('binding-id', 'reviewer', 'report', 'approval'):
+                p.add_argument('--' + flag, required=True)
+            p.add_argument('--passed', nargs='+', required=True)
+    p = sub.add_parser('context-route')
+    p.add_argument('--log', required=True)
+    p.add_argument('--thread-id', required=True)
+    p.add_argument('--through')
+    p.add_argument('--fresh-input', type=int, default=24000)
+    p.add_argument('--max-reuse-input', type=int, default=72000)
+    p.add_argument('--min-hit', type=float, default=0.90)
+    p.add_argument('--max-idle', type=int, default=300)
+    p = sub.add_parser('usage')
+    p.add_argument('--log', action='append', required=True)
+    p.add_argument('--since', required=True)
+    p.add_argument('--until', required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'usage':
+            result = usage(args.log, args.since, args.until)
+        elif args.command == 'context-route':
+            result = context_route(args.log, args.thread_id, args.through, fresh_input=args.fresh_input,
+                                   max_reuse_input=args.max_reuse_input, min_hit=args.min_hit, max_idle=args.max_idle)
+        else:
+            batch = Batch(args.workspace, args.run_dir)
+            if args.command == 'prepare':
+                result = batch.prepare(args.spec, args.handoff, args.brief, dispatch=args.dispatch)
+            elif args.command == 'check':
+                result = batch.check(args.save_binding)
+            elif args.command == 'review-input':
+                result = batch.review_input()
+            elif args.command == 'approve':
+                result = batch.approve(args.binding_id, args.reviewer, args.passed, args.report, args.approval)
+            else:
+                result = batch.seal(args.approval, args.receipt)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=args.command != 'review-input'))
+        return 0 if result['ok'] else 2
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        # No source, candidate, approval prose, or native log text is echoed.
+        print(json.dumps({'ok': False, 'error': str(error) if isinstance(error, ValueError) else type(error).__name__}, ensure_ascii=False))
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

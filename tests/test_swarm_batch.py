@@ -1,0 +1,438 @@
+"""Behavioral tests for isolated batch checks, current approvals and token accounting."""
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROJECT = Path(__file__).resolve().parents[1]
+module_spec = importlib.util.spec_from_file_location('swarm_batch', PROJECT / 'scripts/swarm_batch.py')
+batch = importlib.util.module_from_spec(module_spec)
+module_spec.loader.exec_module(batch)
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        # resolve handles the platform's temporary-directory alias, not user paths.
+        self.root = Path(self.temp.name).resolve()
+        (self.root / 'inputs').mkdir()
+        (self.root / 'inputs/source.md').write_text('Original source.\n', encoding='utf-8')
+        self.run = self.root / 'work/batch'
+        (self.run / 'candidates').mkdir(parents=True)
+        self.artifact = self.run / 'candidates/story.md'
+        self.artifact.write_text('# Story\n\nA **clear** sentence.\n', encoding='utf-8')
+        self.spec = {'schema': 1, 'required_checks': ['full_read', 'regression'],
+                     'sources': ['inputs/source.md'], 'artifacts': [
+                         {'path': 'candidates/story.md', 'author': 'author-a', 'format': 'md'}]}
+        self.helper = batch.Batch(self.root, 'work/batch')
+        self.save_spec()
+        self.helper.prepare('work/batch/spec.json')
+
+    def save_spec(self):
+        (self.run / 'spec.json').write_bytes(batch.encoded(self.spec))
+
+    def test_review_input_preserves_every_byte_and_refreshes_changed_candidate(self):
+        folder = self.root / 'other'
+        (folder / 'candidates').mkdir(parents=True)
+        helper = batch.Batch(self.root, 'other')
+        binary = self.root / 'inputs/photo.bin'
+        binary.write_bytes(b'\xff\x00')
+        self.spec['sources'].append('inputs/photo.bin')
+        self.spec['artifacts'].append({'path': 'candidates/story.txt', 'author': 'author-a', 'format': 'txt'})
+        (folder / 'spec.json').write_bytes(batch.encoded(self.spec))
+        helper.prepare('other/spec.json')
+        expected = {'sources/inputs/source.md': (self.root / 'inputs/source.md').read_bytes(),
+                    'artifacts/candidates/story.md': '# 字\r\n同文\r\n'.encode(),
+                    'artifacts/candidates/story.txt': '字\n同文\r\n'.encode()}
+        for name, data in expected.items():
+            if name.startswith('artifacts/'):
+                (folder / name.removeprefix('artifacts/')).write_bytes(data)
+        packet = helper.review_input()
+        self.assertEqual(packet['read_separately'], ['sources/inputs/photo.bin'])
+        actual = {p: (head + group['body']).encode() for group in packet['documents'] for p, head in group['heads'].items()}
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(packet['documents']), 2)
+        (folder / 'candidates/story.txt').write_bytes('字\n同文\n'.encode())
+        changed = helper.review_input()
+        self.assertNotEqual(changed['binding_id'], packet['binding_id'])
+        self.assertEqual(len(changed['documents']), 3)
+
+    def test_explicit_approval_requires_current_read_and_an_independent_complete_verdict(self):
+        (self.run / 'approvals').mkdir()
+        (self.run / 'approvals/report.md').write_text('Concrete independent findings.')
+        ident = self.helper.review_input()['binding_id']
+        def sign(binding, role, passed):
+            return self.helper.approve(binding, role, passed, 'approvals/report.md', 'approvals/review.json')
+        checks = self.spec['required_checks']
+        for reviewer, passed in [('author-a', checks), ('reader', checks[:1])]:
+            with self.assertRaises(ValueError):
+                sign(ident, reviewer, passed)
+        self.artifact.write_text('New edition')
+        with self.assertRaises(ValueError):
+            sign(ident, 'reader', checks)
+        self.assertFalse((self.run / 'approvals/review.json').exists())
+        sign(self.helper.review_input()['binding_id'], 'reader', checks)
+        self.assertTrue(self.helper.seal(['approvals/review.json'], receipt=True)['sealed'])
+
+    def test_prepare_handoff_is_compact_frozen_and_only_before_writes(self):
+        name = 'work/batch/spec.json'
+        with self.assertRaises(ValueError):
+            self.helper.prepare(name, handoff=True)
+        self.artifact.unlink()
+        result = self.helper.prepare(name, handoff=True, brief='inputs/source.md')
+        packet = json.loads(Path(result['handoff']).read_text())
+        self.assertEqual(packet['phase'], 'prepared')
+        self.assertEqual(packet['prepared_sha256'], batch.digest((self.run / 'prepared.json').read_bytes()))
+        self.assertEqual(packet['brief'], str(self.root / 'inputs/source.md'))
+        self.assertNotIn('Original source.', str(packet))
+        self.assertEqual(self.helper.prepare(name, True, 'inputs/source.md'), result)
+        with self.assertRaises(ValueError):
+            self.helper.prepare(name, True, 'inputs/missing.md')
+        with self.assertRaises(ValueError):
+            self.helper.prepare(name, True)
+        (self.run / 'approvals').mkdir()
+        (self.run / 'approvals/report.md').write_text('in progress')
+        with self.assertRaises(ValueError):
+            self.helper.prepare(name, True, 'inputs/source.md')
+
+    def test_incoming_coordinator_can_dispatch_from_spec_without_predecessor_call(self):
+        fresh = self.root / 'fresh'
+        fresh.mkdir()
+        spec_bytes = batch.encoded(self.spec)
+        (fresh / 'spec.json').write_bytes(spec_bytes)
+        command = [sys.executable, str(PROJECT / 'scripts/swarm_batch.py'), 'prepare',
+                   '--workspace', str(self.root), '--run-dir', 'fresh', '--spec', 'fresh/spec.json',
+                   '--dispatch', '--brief', 'inputs/source.md']
+        def run():
+            return subprocess.run(command, text=True, capture_output=True)
+
+        first = run()
+        self.assertEqual(first.returncode, 0, first.stdout)
+        packet = json.loads(first.stdout)
+        self.assertFalse(packet['idempotent'])
+        self.assertEqual(packet['spec'], self.spec)
+        self.assertEqual(packet['spec_sha256'], batch.digest(spec_bytes))
+        self.assertEqual(packet['brief'], 'inputs/source.md')
+        self.assertTrue(Path(packet['handoff']).is_file())
+        self.assertNotIn('Original source.', first.stdout)
+        self.assertTrue(json.loads(run().stdout)['idempotent'])
+        candidate = fresh / 'candidates' / 'draft.tmp'
+        candidate.parent.mkdir()
+        candidate.write_text('In progress')
+        self.assertNotEqual(run().returncode, 0)
+        candidate.unlink()
+        (self.root / 'inputs/source.md').write_text('Changed')
+        self.assertNotEqual(run().returncode, 0)
+
+    def test_binding_and_receipt_preserve_independent_version_gate(self):
+        checked = self.helper.check(save_binding=True)
+        original = json.loads(Path(checked['binding_path']).read_text())
+        self.assertEqual(original, self.helper.check()['binding'])
+        self.assertNotIn('binding', checked)
+        approval = self.approve()
+        self.assertEqual(original, approval['binding'])
+        self.artifact.write_text('New candidate version')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'], receipt=True)
+        self.assertFalse((self.run / 'closeout.json').exists())
+        self.assertNotEqual(self.helper.check(save_binding=True)['binding_path'], checked['binding_path'])
+        self.approve()
+        self.helper.seal(['approvals/review.json'])
+        result = self.helper.seal(['approvals/review.json'], receipt=True)
+        self.assertTrue(result['idempotent'])
+        receipt = json.loads(Path(result['receipt']).read_text())
+        self.assertEqual(receipt['manifest_sha256'], batch.digest((self.run / receipt['manifest']).read_bytes()))
+        self.assertEqual(receipt['checks'], self.spec['required_checks'])
+        self.assertEqual((self.run / receipt['reviews'][0]['report']).read_text(), (self.run / 'approvals/report.md').read_text())
+        self.assertEqual((self.run / receipt['artifacts'][0]).read_bytes(), self.artifact.read_bytes())
+        self.assertEqual(self.helper.seal(['approvals/review.json'], receipt=True), result)
+        Path(result['receipt']).write_text('existing user file')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'], receipt=True)
+
+    def approve(self, reviewer='reader-b', checks=None):
+        (self.run / 'approvals').mkdir(exist_ok=True)
+        report = b'Full independent review evidence of this exact fixture.\n'
+        (self.run / 'approvals/report.md').write_bytes(report)
+        approval = {'reviewer': reviewer, 'verdict': 'pass', 'binding': self.helper.check()['binding'],
+                    'checks': checks if checks is not None else self.spec['required_checks'],
+                    'evidence': {'path': 'approvals/report.md', 'sha256': batch.digest(report)}}
+        (self.run / 'approvals/review.json').write_bytes(batch.encoded(approval))
+        return approval
+
+    def test_prepare_idempotent_and_changed_sources_cannot_reset(self):
+        self.assertTrue(self.helper.prepare('work/batch/spec.json')['idempotent'])
+        before = (self.run / 'prepared.json').read_bytes()
+        (self.root / 'inputs/source.md').write_text('Changed original')
+        with self.assertRaises(ValueError):
+            self.helper.prepare('work/batch/spec.json')
+        with self.assertRaises(ValueError):
+            self.helper.check()
+        self.assertEqual(before, (self.run / 'prepared.json').read_bytes())
+
+    def test_spec_cannot_remove_required_checks_after_prepare(self):
+        self.approve()
+        self.spec['required_checks'].pop()
+        self.save_spec()
+        with self.assertRaises(ValueError):
+            self.helper.prepare('work/batch/spec.json')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+
+    def test_generic_checks_and_seal_idempotence(self):
+        self.approve()
+        a = self.helper.seal(['approvals/review.json'])
+        b = self.helper.seal(['approvals/review.json'])
+        self.assertFalse(a['idempotent'])
+        self.assertTrue(b['idempotent'])
+        self.assertEqual(a['manifest_sha256'], b['manifest_sha256'])
+        sealed_source = self.run / 'sealed/files/sources/inputs/source.md'
+        self.assertEqual(sealed_source.read_bytes(), (self.root / 'inputs/source.md').read_bytes())
+
+    def test_candidate_revision_invalidates_approval_new_full_review_passes(self):
+        self.approve()
+        self.artifact.write_text('A revised current candidate.')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+        self.assertFalse((self.run / 'sealed').exists())
+        self.approve()
+        self.assertTrue(self.helper.seal(['approvals/review.json'])['sealed'])
+
+    def test_author_cannot_self_approve(self):
+        self.approve(reviewer='author-a')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+
+    def test_missing_semantic_checks_fail_even_when_mechanics_pass(self):
+        self.assertEqual(self.helper.check()['mechanical'], 'pass')
+        self.approve(checks=['full_read'])
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+
+    def test_source_drift_fails_even_after_new_approval_attempt(self):
+        self.approve()
+        (self.root / 'inputs/source.md').write_text('Changed source')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+        with self.assertRaises(ValueError):
+            self.helper.check()
+
+    def test_evidence_change_fails(self):
+        self.approve()
+        (self.run / 'approvals/report.md').write_text('Altered report')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+
+    def test_seal_conflict_never_replaces_previous(self):
+        self.approve()
+        self.helper.seal(['approvals/review.json'])
+        previous = (self.run / 'sealed/manifest.json').read_bytes()
+        self.artifact.write_text('New revision')
+        self.approve()
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+        self.assertEqual(previous, (self.run / 'sealed/manifest.json').read_bytes())
+
+    def test_sealed_file_tampering_and_extras_rejected(self):
+        self.approve()
+        self.helper.seal(['approvals/review.json'])
+        path = self.run / 'sealed/files/artifacts/candidates/story.md'
+        original = path.read_bytes()
+        path.write_text('tampered')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+        path.write_bytes(original)
+        (self.run / 'sealed/extra').write_text('extra')
+        with self.assertRaises(ValueError):
+            self.helper.seal(['approvals/review.json'])
+
+    def test_path_traversal_and_absolute_paths_rejected(self):
+        for name in ('../escape', '/escape', 'work/../escape', 'work//escape', './work', 'work\\escape'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                batch.Batch(self.root, name)
+
+    def test_run_source_and_candidate_symlinks_rejected(self):
+        (self.root / 'link').symlink_to(self.root / 'work', target_is_directory=True)
+        with self.assertRaises(ValueError):
+            batch.Batch(self.root, 'link/batch')
+        self.artifact.unlink()
+        self.artifact.symlink_to(self.root / 'inputs/source.md')
+        with self.assertRaises(ValueError):
+            self.helper.check()
+        self.artifact.unlink()
+        self.artifact.write_text('Candidate')
+        src = self.root / 'inputs/source.md'
+        src.unlink()
+        src.symlink_to(self.artifact)
+        with self.assertRaises(ValueError):
+            self.helper.check()
+
+    def test_hardlinked_candidate_to_source_rejected(self):
+        import os
+        self.artifact.unlink()
+        os.link(self.root / 'inputs/source.md', self.artifact)
+        with self.assertRaises(ValueError):
+            self.helper.check()
+
+    def test_invalid_format_and_expected_hash(self):
+        self.artifact.write_bytes(b'\xff')
+        with self.assertRaises(ValueError):
+            self.helper.check()
+        self.artifact.write_text('Valid text')
+        self.spec['artifacts'][0]['sha256'] = '0' * 64
+        self.save_spec()
+        (self.run / 'prepared.json').unlink()  # isolated fixture only, not a supported reset API
+        self.helper.prepare('work/batch/spec.json')
+        with self.assertRaises(ValueError):
+            self.helper.check()
+
+    def test_md_txt_equivalence_and_mismatch(self):
+        self.spec['artifacts'].append({'path': 'candidates/story.txt', 'author': 'author-a', 'format': 'txt'})
+        self.spec['equivalent'] = [['candidates/story.md', 'candidates/story.txt']]
+        self.save_spec()
+        (self.run / 'prepared.json').unlink()
+        self.helper.prepare('work/batch/spec.json')
+        txt = self.run / 'candidates/story.txt'
+        txt.write_text('Story\n\nA clear sentence.\n')
+        self.assertTrue(self.helper.check()['ok'])
+        # A missing title is content loss, not a formatting normalization.
+        txt.write_text('A clear sentence.\n')
+        with self.assertRaises(ValueError) as raised:
+            self.helper.check()
+        self.assertEqual(str(raised.exception),
+                         'declared text equivalence failed: candidates/story.md <> candidates/story.txt')
+        self.assertNotIn('A clear sentence', str(raised.exception))
+        txt.write_text('Different content')
+        with self.assertRaises(ValueError):
+            self.helper.check()
+
+    def test_unrecognized_spec_commands_and_duplicate_json_keys_rejected(self):
+        self.spec['command'] = 'must never run'
+        self.save_spec()
+        with self.assertRaises(ValueError):
+            self.helper.prepare('work/batch/spec.json')
+        with self.assertRaises(ValueError):
+            batch.parsed('{"a":1,"a":2}')
+
+    def test_checks_are_required_nonempty_unique(self):
+        for value in (None, [], ['a', 'a'], ['']):
+            self.spec['required_checks'] = value
+            self.save_spec()
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.helper.prepare('work/batch/spec.json')
+
+
+class UsageTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.log = Path(self.temp.name).resolve() / 'explicit.jsonl'
+        self.since, self.until = '2026-11-28T00:00:00Z', '2026-11-29T00:00:00Z'
+
+    def record(self, rid='response-a', usage=None, timestamp='2026-11-28T01:00:00Z'):
+        return {'type': 'token_usage_record', 'timestamp': timestamp, 'payload': {
+            'response_id': rid, 'usage': usage or {'input_tokens': 100, 'cached_input_tokens': 60,
+            'output_tokens': 20, 'reasoning_output_tokens': 7, 'total_tokens': 120},
+            'thread_token_usage': {'input_tokens': 999999}}}
+
+    def write(self, records):
+        self.log.write_text(''.join(json.dumps(r) + '\n' for r in records))
+
+    def test_route_uses_owned_distinct_recent_responses_and_honors_checkpoint(self):
+        def sample(id, owner, size, cache, seconds):
+            row = self.record(id, {'input_tokens': size, 'cached_input_tokens': cache,
+                                   'output_tokens': 3, 'reasoning_output_tokens': 1},
+                              f'2026-11-28T01:00:{seconds:02d}Z')
+            row['payload']['thread_id'] = owner
+            return row
+        now = batch.instant('2026-11-28T01:00:30Z')
+        def route(**opts):
+            return batch.context_route(str(self.log), 'root', now=now, **opts)
+        warm = sample('warm', 'root', 40000, 39500, 5)
+        cold = sample('cold', 'root', 40500, 8000, 16)
+        other = sample('big', 'child', 200000, 0, 12)
+        self.write([warm, other, warm, cold])
+        first = route(through='2026-11-28T01:00:15Z')
+        self.assertEqual((first['route'], first['samples']), ('reuse', 1))
+        self.assertEqual(route()['reason'], 'low_cache_hit')
+        self.assertEqual(route(max_idle=2)['reason'], 'old_observation')
+        self.assertEqual(route(max_reuse_input=30000)['reason'], 'long_context')
+        self.assertEqual(route(fresh_input=45000)['reason'], 'already_short')
+        self.write([other])
+        self.assertEqual(route()['reason'], 'no_owned_measurement')
+
+    def summary(self, logs=None):
+        return batch.usage(logs or [str(self.log)], self.since, self.until)
+
+    def test_deduplicate_responses_across_explicit_logs_ignore_snapshots(self):
+        a = self.record()
+        self.write([a, a, self.record('response-b'), {'type': 'event_msg', 'payload': {
+            'type': 'token_count', 'info': {'total_token_usage': {'input_tokens': 999999}}}}])
+        other = self.log.with_name('second.jsonl')
+        other.write_text(json.dumps(a) + '\n')
+        result = self.summary([str(self.log), str(other)])
+        self.assertEqual({k: result[k] for k in ('responses', 'input', 'cache', 'noncache', 'output', 'reasoning', 'total')},
+                         dict(responses=2, input=200, cache=120, noncache=80, output=40, reasoning=14, total=240))
+
+    def test_conflicting_response_usage_is_unreliable(self):
+        a, b = self.record(), self.record()
+        b['payload']['usage']['input_tokens'] += 1
+        b['payload']['usage']['total_tokens'] += 1
+        self.write([a, b])
+        with self.assertRaises(ValueError):
+            self.summary()
+
+    def test_actual_usage_preferred_over_response_associated_fallback(self):
+        actual, fallback = self.record(), self.record()
+        fallback['payload']['last_token_usage'] = fallback['payload'].pop('usage')
+        fallback['payload']['last_token_usage']['input_tokens'] = 90
+        fallback['payload']['last_token_usage']['total_tokens'] = 110
+        for records in ([actual, fallback], [fallback, actual]):
+            self.write(records)
+            self.assertEqual(self.summary()['input'], 100)
+
+    def test_since_inclusive_until_exclusive(self):
+        self.write([self.record('start', timestamp=self.since), self.record('end', timestamp=self.until)])
+        self.assertEqual(self.summary()['responses'], 1)
+
+    def test_authority_id_timestamp_and_counts_required(self):
+        base = self.record()
+        records = []
+        for field in ('response_id', 'usage'):
+            row = copy.deepcopy(base)
+            del row['payload'][field]
+            records.append(row)
+        row = copy.deepcopy(base)
+        del row['timestamp']
+        records.append(row)
+        for field, value in [('cached_input_tokens', 101), ('reasoning_output_tokens', 21),
+                             ('input_tokens', True), ('output_tokens', -1), ('total_tokens', 0)]:
+            row = copy.deepcopy(base)
+            row['payload']['usage'][field] = value
+            records.append(row)
+        for row in records:
+            self.write([row])
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.summary()
+
+    def test_snapshots_alone_do_not_report_reliable_zero(self):
+        self.write([{'type': 'event_msg', 'payload': {'type': 'token_count',
+                    'info': {'total_token_usage': {'input_tokens': 999999}}}}])
+        with self.assertRaises(ValueError):
+            self.summary()
+
+    def test_timezone_and_explicit_logs_required(self):
+        self.write([self.record()])
+        with self.assertRaises(ValueError):
+            batch.usage([str(self.log)], '2026-11-28', self.until)
+        with self.assertRaises(ValueError):
+            self.summary(['relative.jsonl'])
+
+
+if __name__ == '__main__':
+    unittest.main()

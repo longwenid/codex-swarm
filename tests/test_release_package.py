@@ -39,6 +39,21 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertEqual(manifest['sha256'], a['sha256'])
         self.assertIn('assets/vendor/three/LICENSE', manifest['files'])
         self.assertIn('README.zh-CN.md', manifest['files'])
+        self.assertIn('scripts/swarm_batch.py', manifest['files'])
+        self.assertIn('tests/test_swarm_batch.py', manifest['files'])
+        self.assertIn('docs/releases/v' + a['version'] + '.md', manifest['files'])
+
+    def test_ferry_scope_matches_source_and_includes_complete_vendor_bundle(self):
+        declared = set(release.release_file_names(PROJECT))
+        rules = (PROJECT / '.ferryignore').read_text().splitlines()
+        self.assertIn('*', rules)
+        allowed_files = {line[2:] for line in rules
+                         if line.startswith('!/') and not line.endswith('/')}
+        self.assertEqual(allowed_files, declared)
+        vendor_files = {p.relative_to(PROJECT).as_posix()
+                        for p in (PROJECT / 'assets/vendor').rglob('*') if p.is_file()}
+        self.assertTrue(vendor_files)
+        self.assertTrue(vendor_files <= declared)
 
     def test_source_handoff_name_and_outer_directory(self):
         result = release.build_release(self.root, Path(self.temp.name) / 'source-export', source=True)
@@ -47,6 +62,25 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertEqual(manifest['kind'], 'github-source')
         with zipfile.ZipFile(result['archive']) as archive:
             self.assertTrue(all(name.startswith('swarm-factory-' + result['version'] + '/') for name in archive.namelist()))
+
+    def test_local_install_replaces_only_owned_link_and_excludes_archived_skills(self):
+        base = Path(self.temp.name)
+        old = self.root / 'work/archive/SKILL.md'
+        old.parent.mkdir(parents=True)
+        old.write_text('older copy')
+        entry = base / 'agents/skills/swarm'
+        entry.parent.mkdir(parents=True)
+        entry.symlink_to(self.root, target_is_directory=True)
+        store = base / 'managed'
+        result = release.install_local(self.root, entry, store)
+        self.assertEqual(entry.resolve(), Path(result['snapshot']))
+        self.assertEqual(list(entry.rglob('SKILL.md')), [entry / 'SKILL.md'])
+        self.assertEqual(release.install_local(self.root, entry, store), result)
+        self.assertTrue(old.is_file())
+        unrelated = entry.parent / 'elsewhere'
+        unrelated.mkdir()
+        with self.assertRaises(ValueError):
+            release.install_local(self.root, unrelated, store)
 
     def test_owner_can_replace_license_candidate(self):
         candidate = self.root / 'LICENSE.example'
@@ -81,7 +115,7 @@ class ReleasePackageTests(unittest.TestCase):
             release.validate_release(self.root)
 
     def test_archive_extra_or_modified_files_are_rejected(self):
-        payload = {'VERSION': b'1.1.0\n'}
+        payload = {'VERSION': b'0.0.0\n'}
         path = Path(self.temp.name) / 'test.zip'
         for entries in ({'sample/VERSION': b'9.0.0'},
                         {'sample/VERSION': payload['VERSION'], 'sample/work/private': b'private'}):

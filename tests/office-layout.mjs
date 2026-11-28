@@ -68,11 +68,11 @@ const geometry = planOffice(stages(3));
 const control = geometry.rooms[0];
 const executive = {...control.work,kind:'executive'};
 const rest = {...control.rest,kind:'tv'};
-const seatsToCheck = [executive,rest,...geometry.rooms.flatMap(r=>[...r.stations.values()].map(p=>({...p,kind:'desk'})))];
+const seatsToCheck = [executive,rest,...geometry.rooms.flatMap(r=>r.seats.map(p=>({...p,kind:'desk'})))];
 const obstacles = geometry.rooms.flatMap(r=>[
   {x:r.x,z:r.back,hw:r.w/2,hd:.08,name:'back wall'},
   {x:r.x+Math.sign(r.x)*r.w/2,z:r.z,hw:.08,hd:r.d/2,name:'outer wall'},
-  ...[...r.stations.values()].map(p=>({x:p.x,z:p.z-.86,hw:.75,hd:.415,name:'worker table'}))
+  ...r.seats.map(p=>({x:p.x,z:p.z-.86,hw:.75,hd:.415,name:'worker table'}))
 ]);
 obstacles.push({x:executive.x,z:executive.z-.98,hw:1.55,hd:.625,name:'control table'}, {x:rest.x,z:rest.z-2.1,hw:1.2,hd:.4,name:'TV'});
 function assertWalk(origin,path) {
@@ -109,7 +109,7 @@ const oldSeat = stocked.rooms[1].stations.get('old');
 const stock = stocked.rooms.slice(1).map(({id,title,declared,seatCount})=>({id,title,declared,seatCount}));
 stockBoard.members[0].employment='dismissed';stockSlots.get('stock').delete('old');
 const vacant = planOffice(retainedStages(stockBoard,stock),stockSlots);
-assert.equal(vacant.rooms[1].seats.length,1);assert.equal(vacant.rooms[1].stations.size,0);
+assert.equal(vacant.rooms[1].seats.length,3);assert.equal(vacant.rooms[1].stations.size,0);
 stockBoard.members.push(member('replacement','stock'));
 const reused = planOffice(retainedStages(stockBoard,stock),stockSlots);
 assert.deepEqual(reused.rooms[1].stations.get('replacement'),oldSeat);
@@ -125,3 +125,20 @@ for(const [origin,destination] of [[executive,rest],[rest,executive]]) {
   assert.equal(changed.length,1);assertWalk(midpoint,changed);
 }
 console.log('Inventory and control relocation passed: retained empty desks, freed occupancy/reuse, explicit room removal, direct TV routes and midway reversals.');
+
+// Fresh declarations and legacy zero-seat inventory still have a physical first row.
+const emptyBoard = {stages:[{id:'fresh',title:'首次空房'}],members:[]};
+for (const inventory of [[],[{id:'fresh',title:'首次空房',declared:true,seatCount:0}]]) {
+  const fresh = planOffice(retainedStages(emptyBoard,inventory));
+  assert.equal(fresh.rooms[0].seatCount,0,'control uses its dedicated furniture');
+  assert.equal(fresh.rooms[1].seats.length,3);
+  assert.equal(fresh.rooms[1].stations.size,0,'empty furniture never creates an agent');
+}
+const peakBoard = {stages:[{id:'peak'}],members:Array.from({length:8},(_,i)=>member('peak-'+i,'peak'))};
+const peakSlots = new Map(), peak = planOffice(retainedStages(peakBoard),peakSlots);
+const peakStock = peak.rooms.slice(1).map(({id,title,declared,seatCount})=>({id,title,declared,seatCount}));
+peakBoard.members=[];peakSlots.get('peak').clear();
+const afterPeak = planOffice(retainedStages(peakBoard,peakStock),peakSlots);
+assert.equal(afterPeak.rooms[1].seats.length,8);
+assert.equal(afterPeak.rooms[1].d,peak.rooms[1].d);
+console.log('Fresh empty room, legacy zero-seat migration and multirow capacity retention passed.');

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Local, append-only Swarm handoff board. Queuing never implies agent wake-up."""
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: emulate the exclusive bus lock with msvcrt
+    fcntl = None
+    import msvcrt
 import hashlib
 import json
 import math
@@ -9,10 +13,12 @@ import time
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import sys
 import uuid
 from contextlib import contextmanager
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -25,6 +31,8 @@ STATES = {'queued', 'dispatched', 'received', 'error'}
 MAX_NATIVE_LEASE = 120
 MENTION = re.compile(r'(?<![\w@])@([\w/][\w./:-]*)', re.UNICODE)
 SENSITIVE = re.compile(r'(^\.env(?:\.|$)|^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|(?:credential|secret|password|token)|\.(?:pem|key|p12|pfx|keystore)$)', re.I)
+NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)  # symlink-open guard; absent on Windows
+NONBLOCK = getattr(os, 'O_NONBLOCK', 0)  # non-blocking open flag; absent on Windows
 
 
 def now():
@@ -72,6 +80,22 @@ def roster_index(roster):
     return members, aliases
 
 
+def dispatch_route(members, root, target):
+    if target == root:
+        return {'kind': 'self'}
+    parent = members.get(target, {}).get('parentId')
+    seen = set()
+    node = target
+    while node in members and node not in seen:
+        seen.add(node)
+        owner = members[node].get('parentId')
+        if owner == root:
+            return {'kind': 'child' if node == target else 'relay', 'nextHopId': node,
+                    'nextHopPath': members[node]['path'], 'directParentId': parent}
+        node = owner
+    return {'kind': 'unresolved'}
+
+
 class Bus:
     def __init__(self, workspace, thread_id):
         if not isinstance(workspace, (str, os.PathLike)):
@@ -80,6 +104,7 @@ class Bus:
         if not self.workspace.is_dir():
             raise ValueError('workspace must be a directory')
         string(thread_id, 'thread id', 512)
+        self.thread_id = thread_id
         # Hash prevents traversal and collisions after slug replacement/truncation.
         slug = re.sub(r'[^A-Za-z0-9_-]', '_', thread_id)[:64]
         safe_id = slug + '-' + hashlib.sha256(thread_id.encode()).hexdigest()[:16]
@@ -98,12 +123,16 @@ class Bus:
 
     @contextmanager
     def _lock(self):
-        fd = os.open(self.root / 'bus.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(self.root / 'bus.lock', os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            else:  # Windows: byte-range lock; closing the fd releases it
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
             yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
     def _atomic(self, path, value):
@@ -122,7 +151,7 @@ class Bus:
     def _read_json(self, path):
         if not path.resolve(strict=True).is_relative_to(self.root.resolve()):
             raise ValueError('bus record escapes storage directory')
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | NOFOLLOW)
         with os.fdopen(fd, 'r', encoding='utf-8') as stream:
             raw = stream.read(256 * 1024 + 1)
         if len(raw) > 256 * 1024:
@@ -153,7 +182,7 @@ class Bus:
         relative = resolved.relative_to(self.workspace)
         if any(part in {'.ssh', '.aws', '.gnupg', '.azure', '.kube'} or SENSITIVE.search(part) for part in relative.parts):
             raise ValueError('credential or sensitive attachment is not allowed')
-        fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(resolved, os.O_RDONLY | NOFOLLOW | NONBLOCK)
         details = os.fstat(fd)
         if not stat.S_ISREG(details.st_mode) or details.st_size > MAX_FILE:
             os.close(fd)
@@ -245,6 +274,7 @@ class Bus:
                 event = {'id': ident, 'at': at, 'from': sender_id, 'to': target_ids, 'kind': 'submission', 'text': text,
                          'attachments': saved, 'submissionPath': str(submission), 'clientId': client_id,
                          'targetPaths': {target: members[target]['path'] for target in target_ids},
+                         'routes': {target: dispatch_route(members, self.thread_id, target) for target in target_ids},
                          'delivery': {target: {'status': 'queued', 'at': at} for target in target_ids}}
                 if native_dispatch:
                     expires = (datetime.fromisoformat(at.replace('Z', '+00:00')) + timedelta(microseconds=lease_micros)).isoformat().replace('+00:00', 'Z')
@@ -259,7 +289,7 @@ class Bus:
                     stream.write(body)
                 self._atomic(folder / 'manifest.json', event)
                 line = (json.dumps(event, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
-                fd = os.open(self.journal, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                fd = os.open(self.journal, os.O_CREAT | os.O_APPEND | os.O_WRONLY | NOFOLLOW, 0o600)
                 try:
                     with os.fdopen(fd, 'ab') as journal:
                         journal.write(line)
@@ -285,7 +315,7 @@ class Bus:
         with self._lock():
             if not self.journal.exists():
                 return []
-            fd = os.open(self.journal, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(self.journal, os.O_RDONLY | NOFOLLOW)
             with os.fdopen(fd, 'rb') as stream:
                 length = os.fstat(stream.fileno()).st_size
                 start = max(0, length - MAX_JOURNAL_READ)
@@ -353,15 +383,122 @@ class Bus:
             self._atomic(self.root / 'status' / (row['id'] + '.json'), row['delivery'])
             return {'eventId': row['id'], 'targetId': target, 'released': True, 'status': 'queued'}
 
-    def pending_wakes(self, include_claimed=True):
+    @contextmanager
+    def _pending_index(self):
+        # Called under bus.lock. Advance the journal cursor and the pending set in
+        # one transaction, including on first open of a pre-index installation.
+        path = self.root / 'pending.sqlite3'
+        if path.is_symlink():
+            raise ValueError('invalid pending index')
+        db = sqlite3.connect(path)
+        try:
+            with db:
+                db.execute('CREATE TABLE IF NOT EXISTS pending (event TEXT UNIQUE NOT NULL)')
+                db.execute('CREATE TABLE IF NOT EXISTS cursor (id INTEGER PRIMARY KEY, offset INTEGER NOT NULL)')
+                yield db
+        finally:
+            db.close()
+
+    def _catch_up(self, db):
+        if not self.journal.exists():
+            return
+        fd = os.open(self.journal, os.O_RDONLY | NOFOLLOW)
+        with os.fdopen(fd, 'rb') as stream:
+            row = db.execute('SELECT offset FROM cursor WHERE id = 1').fetchone()
+            offset = row[0] if row else 0
+            if os.fstat(fd).st_size < offset:
+                db.execute('DELETE FROM pending')
+                offset = 0
+            stream.seek(offset)
+            committed = offset
+            for line in stream:
+                if not line.endswith(b'\n'):
+                    break
+                committed += len(line)
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                if isinstance(event, dict) and event.get('kind') == 'submission' and event.get('to'):
+                    db.execute('INSERT OR IGNORE INTO pending VALUES (?)', (event_id(event['id']),))
+            if not row or committed != row[0]:
+                db.execute('INSERT OR REPLACE INTO cursor VALUES (1, ?)', (committed,))
+
+    def pending_wakes(self, include_claimed=True, *, include_text=True, event_ids=None):
         pending = []
-        for row in self.events(limit=MAX_RECENT):
-            for target, state in row['delivery'].items():
-                if state['status'] == 'queued' and (include_claimed or not self.native_claim_active(row, target)):
-                    pending.append({'eventId': row['id'], 'targetId': target, 'targetPath': row['targetPaths'][target],
-                                    'sender': row['from'], 'status': 'queued', 'text': row['text'],
-                                    'submissionPath': row['submissionPath'], 'at': row['at']})
+        with self._lock(), self._pending_index() as db:
+            roster_file = self.root / 'roster.json'
+            members = None
+            if roster_file.exists():
+                # Routing uses stable IDs even if a later batch reused a stage or nickname.
+                members = {m['id']: m for m in self._read_json(roster_file)}
+            self._catch_up(db)
+            if event_ids is None:
+                records = db.execute('SELECT event FROM pending ORDER BY rowid')
+            else:
+                ids = tuple(event_ids)
+                records = db.execute('SELECT event FROM pending WHERE event IN ('
+                                     + ','.join('?' for _ in ids) + ') ORDER BY rowid', ids)
+            for (ident,) in records.fetchall():
+                row = self._load(ident)
+                queued = [target for target, state in row['delivery'].items() if state['status'] == 'queued']
+                if not queued:
+                    db.execute('DELETE FROM pending WHERE event = ?', (ident,))
+                for target in queued:
+                    if include_claimed or not self.native_claim_active(row, target):
+                        route = (dispatch_route(members, self.thread_id, target) if members is not None
+                                 else row.get('routes', {}).get(target, {'kind': 'unresolved'}))
+                        job = {'eventId': ident, 'targetId': target, 'targetPath': row['targetPaths'][target],
+                               'sender': row['from'], 'status': 'queued', 'route': route,
+                               'submissionPath': row['submissionPath'], 'at': row['at']}
+                        if include_text:
+                            job['text'] = row['text']
+                        pending.append(job)
         return pending
+
+    def inbox(self, member=None, ident=None, after=None, before=None, limit=10, full=False):
+        if not 1 <= limit <= 100:
+            raise ValueError('inbox limit must be between 1 and 100')
+        def matches(row):
+            return not member or not row['to'] or member in row['to']
+        with self._lock():
+            if ident:
+                row = self._load(ident)
+                if not matches(row):
+                    raise ValueError('event is not in this inbox')
+                rows = [row]
+            else:
+                rows = deque(maxlen=limit)
+                cursor = event_id(after or before) if after or before else None
+                reached = cursor is None
+                if self.journal.exists():
+                    fd = os.open(self.journal, os.O_RDONLY | NOFOLLOW)
+                    with os.fdopen(fd, 'rb') as stream:
+                        for line in stream:
+                            if not line.endswith(b'\n'):
+                                break
+                            try:
+                                row = json.loads(line)
+                            except ValueError:
+                                continue
+                            if row.get('id') == cursor:
+                                reached = True
+                                if before:
+                                    break
+                                continue
+                            if (not after or reached) and row.get('kind') == 'submission' and matches(row):
+                                rows.append(row)
+                                if after and len(rows) == limit:
+                                    break
+                if cursor and not reached:
+                    raise ValueError('unknown inbox cursor')
+                rows = [self._overlay(row) for row in rows]
+        if not full:
+            rows = [dict(id=r['id'], at=r['at'], sender=r['from'], summary=' '.join(r['text'].split())[:160],
+                         status=r['delivery'].get(member, {}).get('status'),
+                         submissionPath=r['submissionPath']) for r in rows]
+        return {'events': rows, 'firstCursor': rows[0]['id'] if rows else None,
+                'lastCursor': rows[-1]['id'] if rows else None}
 
     def ack(self, event_id, target, status, error=''):
         string(target, 'target')
@@ -381,6 +518,11 @@ class Bus:
             if status == 'dispatched' or dispatched_at or previous == 'dispatched':
                 state['dispatchedAt'] = dispatched_at or (row['delivery'][target]['at'] if previous == 'dispatched' else state['at'])
             row['delivery'][target] = state
+            if status == 'queued':
+                # Index first: a crash before the status write only leaves a stale
+                # candidate, which pending_wakes reconciles against durable delivery.
+                with self._pending_index() as db:
+                    db.execute('INSERT OR IGNORE INTO pending VALUES (?)', (row['id'],))
             self._atomic(self.root / 'status' / (row['id'] + '.json'), row['delivery'])
             return {'eventId': row['id'], 'targetId': target, **state}
 
@@ -405,6 +547,12 @@ def main(argv=None):
     release.add_argument('--sender', required=True)
     inbox = commands.add_parser('inbox')
     inbox.add_argument('--member')
+    page = inbox.add_mutually_exclusive_group()
+    page.add_argument('--event')
+    page.add_argument('--after')
+    page.add_argument('--before')
+    inbox.add_argument('--limit', type=int, default=10)
+    inbox.add_argument('--full', action='store_true')
     acknowledge = commands.add_parser('ack')
     acknowledge.add_argument('--event', required=True)
     acknowledge.add_argument('--target', required=True)
@@ -430,7 +578,7 @@ def main(argv=None):
                 if len(matches) != 1:
                     raise ValueError('unknown or ambiguous member')
                 member = next(iter(matches))
-            result = {'events': [row for row in bus.events() if not member or not row['to'] or member in row['to']]}
+            result = bus.inbox(member, args.event, args.after, args.before, args.limit, args.full)
         else:
             if args.target not in members:
                 raise ValueError('target is not a current member')

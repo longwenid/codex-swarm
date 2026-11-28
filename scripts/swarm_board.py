@@ -16,11 +16,19 @@ ASSET = Path(__file__).resolve().parents[1] / 'assets' / 'board.html'
 COUNTERS = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'total_tokens')
 
 
-def make_bus(workspace, thread_id):
-    spec = importlib.util.spec_from_file_location('swarm_shared_board', Path(__file__).with_name('swarm_bus.py'))
+def sibling(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.Bus(workspace, thread_id)
+    return module
+
+
+accounting = sibling('swarm_batch')
+Bus = sibling('swarm_bus').Bus
+
+
+def make_bus(workspace, thread_id):
+    return Bus(workspace, thread_id)
 
 
 def now():
@@ -38,11 +46,17 @@ def metadata(path):
     try:
         with path.open() as stream:
             row = json.loads(stream.readline())
-        if row.get('type') != 'session_meta':
+        if not isinstance(row, dict) or row.get('type') != 'session_meta':
             return None
         meta = row['payload']
-        source = meta.get('source', {})
-        spawn = source.get('subagent', {}).get('thread_spawn', {}) if isinstance(source, dict) else {}
+        if not isinstance(meta, dict) or not isinstance(meta.get('id'), str):
+            return None
+        source = meta.get('source')
+        subagent = source.get('subagent') if isinstance(source, dict) else None
+        spawn = subagent.get('thread_spawn') if isinstance(subagent, dict) else None
+        if subagent is not None and not isinstance(spawn, dict) and not meta.get('parent_thread_id'):
+            return None
+        spawn = spawn if isinstance(spawn, dict) else {}
         return {'id': meta.get('id'), 'parent': meta.get('parent_thread_id') or spawn.get('parent_thread_id'),
                 'path': meta.get('agent_path') or spawn.get('agent_path') or '/root',
                 'nickname': meta.get('agent_nickname') or spawn.get('agent_nickname') or '',
@@ -121,6 +135,12 @@ class Session:
         self.posts, self.pending = [], {}
         self.baseline = dict.fromkeys(COUNTERS, 0)
         self.latest = None
+        self.responses = {}
+        self.coverage = accounting.UsageCoverage()
+        self.has_authority = False
+        self.usage_error = False
+        self.usage_revision = 0
+        self.window_activity = timestamp(meta['at']) >= since
 
     def post(self, row, kind, text, targets=(), encrypted=False):
         self.posts.append(dict(id=f"{self.meta['id']}:{self.offset}:{len(self.posts)}", at=row.get('timestamp', ''),
@@ -152,8 +172,25 @@ class Session:
             return
         outer, kind = row.get('type'), payload.get('type')
         in_scope = timestamp(row.get('timestamp', '')) >= self.since
+        if outer == 'token_usage_record':
+            if payload.get('thread_id', self.meta['id']) != self.meta['id']:
+                return
+            self.has_authority = True
+            if not in_scope:
+                self.coverage.before = self.coverage.signature(payload.get('usage') or payload.get('last_token_usage'))
+            if in_scope:
+                self.window_activity = True
+                try:
+                    if accounting.merge_response(self.responses, *accounting.response_entry(payload)):
+                        self.usage_revision += 1
+                except ValueError:
+                    self.usage_error = True
+            return
         if outer == 'event_msg' and kind == 'token_count':
             info = payload.get('info') or {}
+            if not isinstance(info, dict):
+                return
+            self.coverage.snapshot(info, in_scope)
             total = info.get('total_token_usage')
             if not isinstance(total, dict):
                 return
@@ -161,6 +198,7 @@ class Session:
             if not in_scope:
                 self.baseline = total
             elif total != self.latest:
+                self.window_activity = True
                 self.member['turns'] += 1
                 for target, source in [('inputTokens', 'input_tokens'), ('cachedInputTokens', 'cached_input_tokens'), ('outputTokens', 'output_tokens')]:
                     self.member[target] = max(0, total[source] - self.baseline[source])
@@ -172,6 +210,8 @@ class Session:
             return
         if not in_scope:
             return
+        if outer in ('event_msg', 'response_item'):
+            self.window_activity = True
         if outer == 'event_msg' and kind in ('task_started', 'task_complete', 'turn_aborted', 'task_aborted', 'error'):
             states = {'task_started': ('working', '正在处理任务'), 'task_complete': ('completed', '当前任务已完成'),
                       'turn_aborted': ('stopped', '执行已中止'), 'task_aborted': ('stopped', '执行已中止'),
@@ -227,6 +267,8 @@ class Board:
         self.condition, self.closed = threading.Condition(), threading.Event()
         self.refresh_lock = threading.RLock()
         self.bus = make_bus(workspace, thread_id) if workspace else None
+        self.usage_key = None
+        self.usage_counts = {}
         self.revision, self.digest, self.state = 0, '', {}
 
     def discover(self):
@@ -252,7 +294,7 @@ class Board:
             self.since = timestamp(latest)
         included = {self.thread_id}
         while True:
-            found = {meta['id'] for meta in by_id.values() if meta['parent'] in included and timestamp(meta['at']) >= self.since}
+            found = {meta['id'] for meta in by_id.values() if meta['parent'] in included}
             if found <= included:
                 break
             included.update(found)
@@ -264,22 +306,78 @@ class Board:
         with self.refresh_lock:
             self._refresh()
 
+    def authoritative_counts(self):
+        # Log truncation replaces the response dictionary even when its length is unchanged.
+        key = tuple((ident, id(s.responses), s.usage_revision, s.member['turns'], s.usage_error)
+                    for ident, s in self.sessions.items())
+        if key == self.usage_key:
+            return self.usage_counts
+        responses, owners, counts = {}, {}, {}
+        self.incomplete_members = set()
+        for ident, session in sorted(self.sessions.items()):
+            coverage = session.coverage.status(session.responses)
+            if session.usage_error or (session.has_authority and coverage in ('partial', 'snapshot_only')):
+                self.incomplete_members.add(ident)
+            for rid, entry in session.responses.items():
+                try:
+                    if accounting.merge_response(responses, rid, entry):
+                        owners[rid] = ident
+                except ValueError:
+                    self.incomplete_members.update((ident, owners[rid]))
+        for rid, (values, _) in responses.items():
+            member = counts.setdefault(owners[rid], dict(inputTokens=0, cachedInputTokens=0, outputTokens=0, turns=0))
+            member['inputTokens'] += values['input']
+            member['cachedInputTokens'] += values['cache']
+            member['outputTokens'] += values['output']
+            member['turns'] += 1
+        self.usage_key, self.usage_counts = key, counts
+        return counts
+
+    def annotations(self):
+        if not self.bus:
+            return {}
+        scoped = self.bus.root / 'dashboard-members.json'
+        legacy = Path(self.workspace) / 'work/swarm/dashboard-members.json'
+        saved = self.bus.root / 'dashboard-members.legacy.json'
+        def read(path):
+            try:
+                data = json.loads(path.read_text())
+                if isinstance(data, dict) and data.get('threadId') == self.thread_id:
+                    return data
+            except (ValueError, OSError):
+                pass
+            return None
+        with self.bus._lock():
+            current = read(scoped)
+            if current is not None:
+                return current
+            last = read(saved)
+            current = read(legacy)
+            if current is not None and current != last:
+                self.bus._atomic(saved, current)
+            return current or last or {}
+
     def _refresh(self):
         self.discover()
         for session in self.sessions.values():
             session.read()
         # Optional coordinator-written, bounded public briefs; never infer encrypted task text.
-        annotations = {}
-        if self.workspace:
-            try:
-                loaded = json.loads((Path(self.workspace) / 'work/swarm/dashboard-members.json').read_text())
-                if isinstance(loaded, dict) and loaded.get('threadId') == self.thread_id:
-                    annotations = loaded
-            except (OSError, ValueError, AttributeError):
-                pass
+        annotations = self.annotations()
         members = []
-        for session in self.sessions.values():
+        active = {self.thread_id}
+        for ident, session in self.sessions.items():
+            if session.window_activity:
+                while ident in self.sessions and ident not in active:
+                    active.add(ident)
+                    ident = self.sessions[ident].meta['parent']
+        counts = self.authoritative_counts()
+        for ident in active:
+            session = self.sessions[ident]
             member = dict(session.member)
+            if session.has_authority:
+                member.update(counts.get(ident, dict(inputTokens=0, cachedInputTokens=0, outputTokens=0, turns=0)))
+            member['usageSource'] = ('incomplete' if ident in self.incomplete_members else 'responses' if session.has_authority
+                                     else 'estimate' if member['turns'] else 'no_activity')
             member['path'] = session.meta['path']
             members.append(member)
         members.sort(key=lambda member: (not member['isRoot'], member['startedAt'], member['name']))
@@ -307,6 +405,7 @@ class Board:
             if member['parentId'] in self.sessions and not any(a == member['parentId'] and b == member['id'] for a, b, _ in edges):
                 edges[(member['parentId'], member['id'], 'assignment')] = 1
         totals = {key: sum(member[key] for member in members) for key in ('inputTokens', 'cachedInputTokens', 'outputTokens', 'turns')}
+        totals['usageEstimated'] = any(m['usageSource'] in ('estimate', 'incomplete') for m in members)
         totals.update(totalTokens=totals['inputTokens'] + totals['outputTokens'],
                       active=sum(member['status'] == 'working' for member in members),
                       waiting=sum(member['status'] == 'waiting' for member in members),
@@ -317,11 +416,13 @@ class Board:
         if self.bus:
             roster_path = self.bus.root / 'roster.json'
             roster = [{key: member.get(key) for key in ('id', 'name', 'nickname', 'path', 'parentId')} for member in members if member['employment'] == 'employed']
-            roster_body = json.dumps(roster, ensure_ascii=False, sort_keys=True)
-            if not roster_path.exists() or roster_path.read_text() != roster_body:
-                temporary = roster_path.with_suffix('.tmp')
-                temporary.write_text(roster_body)
-                temporary.replace(roster_path)
+            with self.bus._lock():
+                try:
+                    old_roster = json.loads(roster_path.read_text())
+                except (OSError, ValueError):
+                    old_roster = None
+                if old_roster != roster:
+                    self.bus._atomic(roster_path, roster)
             try:
                 heartbeat = json.loads((self.bus.root / 'bridge.json').read_text())
                 if heartbeat.get('threadId') == self.thread_id and heartbeat.get('status') == 'online' and time.time() - timestamp(heartbeat.get('at', '')) < 15:
@@ -331,9 +432,12 @@ class Board:
         state = dict(version=1, title='Swarm', runId=self.thread_id, workspace=Path(self.workspace or '').name or '本地工作区',
                      since=datetime.fromtimestamp(self.since, timezone.utc).isoformat(), source='Codex 本地运行记录', readOnly=not bool(self.bus),
                      members=members, stages=stages, posts=posts[-500:], edges=[dict(source=a, target=b, count=count, kind=kind) for (a, b, kind), count in edges.items()],
-                     totals=totals, sharedBoard={'enabled': bool(self.bus), 'bridge': bridge, 'pending': len(self.bus.pending_wakes()) if self.bus else 0,
-                                               'root': str(self.bus.root) if self.bus else None},
+                     totals=totals, sharedBoard={'enabled': bool(self.bus), 'bridge': bridge, 'pending': len(self.bus.pending_wakes(include_text=False)) if self.bus else 0,
+                                               'root': str(self.bus.root) if self.bus else None,
+                                               'membersFile': str(self.bus.root / 'dashboard-members.json') if self.bus else None},
                      warnings=['原生加密消息仅显示元数据；共享板消息及交接文件对本团队可见。'])
+        if totals['usageEstimated']:
+            state['warnings'].append('部分成员只有快照或响应记录不完整，所示用量含估算或缺项。')
         digest = hashlib.sha256(json.dumps(state, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if digest != self.digest:
             state['updatedAt'] = now()
@@ -425,8 +529,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if not match or not self.server.board.bus:
                 self.send_error(404)
                 return
-            event = next((item for item in self.server.board.bus.events(limit=2000) if item['id'] == match[1]), None)
             try:
+                event = self.server.board.bus._load(match[1])
                 file = Path(event['submissionPath'] if match[2] == 'note' else event['attachments'][int(match[2])]['path'])
                 if not file.resolve().is_relative_to(self.server.board.bus.root / 'artifacts' / match[1]) or file.is_symlink():
                     raise ValueError('invalid handoff file')
