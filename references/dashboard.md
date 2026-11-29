@@ -4,7 +4,7 @@
 
 ## 启动
 
-从本技能实际路径定位 `scripts/swarm_board.py`。在目标项目使用原生执行工具启动并保留会话，例如：
+需求启动后即启动看板，不等用户提出：从本技能实际路径定位 `scripts/swarm_board.py`。在目标项目使用原生执行工具启动并保留会话，例如：
 
 ```text
 python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
@@ -12,7 +12,7 @@ python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径
 
 服务返回 JSON，包含 `url`、`threadId`、`since`、`readOnly`（共享板启用时为 false，运行记录仍不可修改）。它按工作目录自动选择最近活动的主 chat；同一目录有多个 chat 时，核对 `threadId`，必要时用 `--thread-id <真实会话ID>` 明确指定。默认时间范围从服务启动时主 chat 最近一次任务开始，`--since <ISO时间>` 可显式指定下界。不要猜测会话ID或读取无关聊天正文。
 
-确认 URL 的 `/api/state` 正常，使用 `open_in_codex` 的 browser target 打开服务返回的 URL；缺少该工具时交付本机链接。只打开一次并复用，不反复导航或自动抢焦点。已存在相同 chat/时间范围的服务时先复用；需要新服务时使用空闲端口，不终止未知进程。
+服务返回 JSON 后立即确认 URL 的 `/api/state` 正常，就绪即用 `open_in_codex` 的 browser target 打开服务返回的 URL 并交付链接；缺少该工具时交付本机链接。只打开一次并复用，不反复导航或自动抢焦点。已存在相同 chat/时间范围的服务时先复用；需要新服务时使用空闲端口，不终止未知进程。
 
 前台服务须保留执行会话，用户需要继续使用时保持运行。用户要求关闭时向该服务的执行会话发送 Ctrl+C；不要按端口粗暴终止不明进程。服务不会自动随 Codex 开机启动。
 

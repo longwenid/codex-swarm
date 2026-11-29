@@ -2,7 +2,7 @@
 name: swarm
 description: 使用 Codex 原生子 agent 组织 swarm 协作，拆分独立任务、共享进度并独立复核。适用于用户要求 $swarm、swarm 模式、蜂群协作或打开 swarm 看板；不调用 Gemini 或 Antigravity。
 metadata:
-  version: "1.3.1"
+  version: "1.4.0"
 ---
 
 # Codex Swarm
@@ -36,8 +36,8 @@ metadata:
 
 采用固定批次工具时，派发包直接给出脚本、工作区、run-dir及当前阶段的命令。首审与返修按 `review-input` 完整实读本版材料并保留 binding_id；截断或需单独读取的原物须补全。原独立读者亲写报告、逐项确认验收后，在已有提交操作中执行 `approve`，全部签核就绪后执行 `seal --receipt`。原批准、失败实物及旧版手写流程继续保留。[工具与签核参数](references/shared-board.md#固定批次脚本)
 
-## 可选看板与统计
+## 看板与统计
 
-- 用户需要可视看板时读[看板指南](references/dashboard.md)。启动或复用本机服务，在 Codex 中打开一次。用 `sharedBoard.membersFile` 标注真实环节和成员；在职状态只表达团队决定。
+- 需求启动后即启动或复用本机看板，见[看板指南](references/dashboard.md)；服务就绪（确认 `/api/state` 正常）即打开一次并交付链接，不等用户提出。用 `sharedBoard.membersFile` 标注真实环节和成员；在职状态只表达团队决定。
 - 仅需要文件递交、跨成员路由或共享记录时读[共享板说明](references/shared-board.md)。原生交付成功后无需镜像消息或补回执。桥和动画不替代原生派发与接收。
 - 按用户授权范围，在约定阶段结束后一次核账。诊断需要持续采集时使用机械采集与完成通知；保留明确日志和时间窗，全树计算输入、缓存输入、非缓存输入、输出及响应数。比较节省时固定验收单位、模型和推理档位，计入准备、交接、修订、复验、封存及核账自身开销，并列出任务范围变化。实际账单与 token 计数分别报告。

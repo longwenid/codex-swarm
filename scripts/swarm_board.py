@@ -608,7 +608,7 @@ def main():
     parser.add_argument('--thread-id')
     parser.add_argument('--since', help='ISO timestamp; default: most recent root task start at launch')
     parser.add_argument('--port', type=int, default=0)
-    parser.add_argument('--runtime-file', help='Optional path for the URL/PID metadata')
+    parser.add_argument('--runtime-file', help='Optional path for the URL metadata')
     args = parser.parse_args()
     if not args.thread_id:
         candidates = [metadata(path) for path in Path(args.sessions_dir).glob('*/*/*/*.jsonl')]

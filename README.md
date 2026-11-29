@@ -2,13 +2,13 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**1.3.1 · 2026-11-28**
+**1.4.0 · 2026-11-29**
 
 A **Codex native multi-agent collaboration skill**, inspired by Gemini Swarm and adapted to Codex's own subagent, messaging and waiting tools. It turns a larger task into clear assignments, file-based handoffs and independent review, with a lightweight main chat coordinating the work.
 
 This independent adaptation runs actual work through Codex native agents, without calling Gemini or Antigravity. **Swarm HQ**, the local pixel office dashboard, is a companion view.
 
-**New in 1.3.1** — Prefer direct worker dispatch, combine deterministic administration in existing tool calls, and wait for the actual completion recipient. Companion project adapters passed 50 isolated local functional regressions. Token savings for these changes await measurement. [Release notes and validation scope](docs/releases/v1.3.1.md)
+**New in 1.4.0** — the dashboard now starts together with the requirement and opens as soon as the service is ready, before being asked; an existing matching service is reused first. [Release notes and validation scope](docs/releases/v1.4.0.md)
 
 ## What it helps with
 
@@ -55,6 +55,8 @@ The skill uses the name `swarm`; it does not register a built-in `/swarm` comman
 ## Swarm HQ: a companion dashboard
 
 Swarm HQ reads the selected chat and its child sessions and shows members, activity, relationships and a shared message board. Its office layout follows the actual workflow: the coordinator occupies the first cell of a two-column grid, with one room per stage. Workers and reviewers deliver files directly to the recipient's desk.
+
+**Dashboard policy in 1.4.0:** the board starts together with the requirement and opens once the service is ready; an existing matching service is reused first.
 
 **Dashboard update in 1.2.0:** declared empty stage rooms now start with three physical workstations, including fresh runs and old zero-seat inventories. Rooms expand as needed and retain their peak capacity when people leave. The dynamic rooms, recruitment, explicit dismissal and direct coordinator routes introduced in 1.1.0 remain available. See the [changelog](CHANGELOG.md).
 
