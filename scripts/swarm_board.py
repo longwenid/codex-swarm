@@ -259,6 +259,8 @@ class Session:
 
 
 class Board:
+    source_label = 'Codex 本地运行记录'
+
     def __init__(self, sessions_dir, thread_id, since=None, workspace=None):
         self.sessions_dir, self.thread_id, self.workspace = Path(sessions_dir), thread_id, workspace
         self.since = timestamp(since) if since else 0
@@ -372,6 +374,8 @@ class Board:
             member['usageSource'] = ('incomplete' if ident in self.incomplete_members else 'responses' if session.has_authority
                                      else 'estimate' if member['turns'] else 'no_activity')
             member['path'] = session.meta['path']
+            if getattr(session, 'usage_source', None):
+                member['usageSource'] = session.usage_source
             members.append(member)
         members.sort(key=lambda member: (not member['isRoot'], member['startedAt'], member['name']))
         stages = assign_stages(members, annotations)
@@ -413,7 +417,7 @@ class Board:
             if heartbeat:
                 bridge = {**heartbeat, 'message': '会话唤醒桥在线；提及将提交给协调者进行原生派发。'}
         state = dict(version=1, title='Swarm', runId=self.thread_id, workspace=Path(self.workspace or '').name or '本地工作区',
-                     since=datetime.fromtimestamp(self.since, timezone.utc).isoformat(), source='Codex 本地运行记录', readOnly=not bool(self.bus),
+                     since=datetime.fromtimestamp(self.since, timezone.utc).isoformat(), source=self.source_label, readOnly=not bool(self.bus),
                      members=members, stages=stages, posts=posts[-500:], edges=[dict(source=a, target=b, count=count, kind=kind) for (a, b, kind), count in edges.items()],
                      totals=totals, sharedBoard={'enabled': bool(self.bus), 'bridge': bridge, 'pending': len(self.bus.pending_wakes(include_text=False)) if self.bus else 0,
                                                'root': str(self.bus.root) if self.bus else None,
@@ -437,6 +441,113 @@ class Board:
             except (OSError, ValueError):
                 # Preserve the last good snapshot during partial writes or filesystem changes.
                 pass
+
+
+STATUS_TEXT = {'working': '正在处理任务', 'waiting': '等待中', 'completed': '当前任务已完成',
+               'stopped': '执行已中止', 'error': '运行记录报告错误'}
+POST_KINDS = {'message', 'assignment', 'result', 'tool', 'status'}
+
+
+class EventSession(Session):
+    """A member fed by the host-neutral event feed instead of a Codex session log."""
+
+    def read(self):
+        pass
+
+
+class EventBoard(Board):
+    """Board whose members come from an append-only events.jsonl (references/event-protocol.md).
+
+    Any model or agent host can feed it with scripts/swarm_events.py; no Codex logs are needed.
+    """
+    source_label = '宿主事件流'
+
+    def __init__(self, events_file, thread_id, since=None, workspace=None):
+        super().__init__(Path(events_file).parent, thread_id, since, workspace)
+        self.events_file = Path(events_file)
+        self.event_offset = 0
+        self.since = timestamp(since) if since else 0
+
+    def _ensure(self, ident, parent, row, at):
+        session = self.sessions.get(ident)
+        if session:
+            return session
+        parent_session = self.sessions.get(parent) if parent else None
+        name = str(row.get('name') or ident)[:60]
+        if not parent:
+            path = '/root'
+        else:
+            path = str(row.get('path') or ((parent_session.meta['path'] if parent_session else '/root') + '/' + name))[:200]
+        meta = {'id': ident, 'parent': parent or None, 'path': path, 'nickname': str(row.get('nickname') or '')[:40],
+                'cwd': str(self.workspace or ''), 'at': at, 'file': self.events_file}
+        session = EventSession(meta, self.since)
+        session.member['name'] = name if parent else 'root'
+        self.sessions[ident] = session
+        return session
+
+    def discover(self):
+        try:
+            size = self.events_file.stat().st_size
+        except OSError:
+            size = 0
+        if size < self.event_offset:
+            self.sessions.clear()
+            self.event_offset = 0
+        if self.thread_id not in self.sessions:
+            self._ensure(self.thread_id, None, {'name': 'root'}, now())
+        try:
+            with self.events_file.open('rb') as stream:
+                stream.seek(self.event_offset)
+                while True:
+                    line = stream.readline()
+                    if not line or not line.endswith(b'\n'):
+                        break
+                    self.event_offset = stream.tell()
+                    try:
+                        self.apply_event(json.loads(line))
+                    except (ValueError, TypeError, KeyError, AttributeError):
+                        continue
+        except OSError:
+            pass
+
+    def apply_event(self, row):
+        kind, ident = row.get('type'), str(row.get('id') or '')
+        if not ident or not isinstance(kind, str):
+            return
+        at = row.get('ts') if isinstance(row.get('ts'), str) else now()
+        if kind == 'member':
+            parent = None if ident == self.thread_id else str(row.get('parent') or self.thread_id)
+            session = self._ensure(ident, parent, row, at)
+            member = session.member
+            for key, limit in (('name', 60), ('nickname', 40), ('role', 20), ('model', 80), ('effort', 20)):
+                if isinstance(row.get(key), str) and row[key]:
+                    member[key] = row[key][:limit]
+            if isinstance(row.get('brief'), str):
+                member['brief'] = row['brief'][:500]
+            session.window_activity = True
+            return
+        session = self.sessions.get(ident) or self._ensure(ident, None if ident == self.thread_id else self.thread_id, {'name': ident}, at)
+        session.window_activity, session.offset = True, self.event_offset
+        member, stamp = session.member, {'timestamp': at}
+        if kind == 'status' and row.get('status') in STATUS_TEXT:
+            member['status'] = row['status']
+            member['currentTask'] = str(row.get('task') or STATUS_TEXT[row['status']])[:150]
+            member['lastActiveAt'] = at
+            session.post(stamp, 'status', member['currentTask'])
+        elif kind == 'message':
+            targets = [str(item) for item in row['to']] if isinstance(row.get('to'), list) else []
+            post_kind = row.get('kind') if row.get('kind') in POST_KINDS else 'message'
+            session.post(stamp, post_kind, str(row.get('text') or '')[:5000], targets)
+            member['lastActiveAt'] = at
+        elif kind == 'usage':
+            changed = False
+            for key, source in (('inputTokens', 'input'), ('cachedInputTokens', 'cached'), ('outputTokens', 'output'), ('turns', 'turns')):
+                if isinstance(row.get(source), int) and row[source] >= 0:
+                    member[key] = row[source]
+                    changed = True
+            if changed:
+                # provider = reported by the model API; anything else is an estimate and is flagged on the board
+                session.usage_source = 'responses' if row.get('source') == 'provider' else 'estimate'
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -588,19 +699,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['serve'])
     parser.add_argument('--workspace', default=str(Path.cwd()))
+    parser.add_argument('--source', choices=['codex', 'events'], default='codex',
+                        help='codex: read Codex session logs; events: read the host-neutral events.jsonl')
+    parser.add_argument('--events-file', help='events source: path of events.jsonl (default <workspace>/work/swarm/events.jsonl)')
     parser.add_argument('--sessions-dir', default=str(Path.home() / '.codex/sessions'))
     parser.add_argument('--thread-id')
     parser.add_argument('--since', help='ISO timestamp; default: most recent root task start at launch')
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--runtime-file', help='Optional path for the URL metadata')
     args = parser.parse_args()
-    if not args.thread_id:
-        candidates = [metadata(path) for path in Path(args.sessions_dir).glob('*/*/*/*.jsonl')]
-        candidates = [meta for meta in candidates if meta and not meta['parent'] and meta['cwd'] and Path(meta['cwd']).resolve() == Path(args.workspace).resolve()]
-        if not candidates:
-            parser.error('本工作区未找到主 chat；请明确提供 --thread-id')
-        args.thread_id = max(candidates, key=lambda meta: meta['file'].stat().st_mtime)['id']
-    board = Board(args.sessions_dir, args.thread_id, args.since, args.workspace)
+    if args.source == 'events':
+        args.thread_id = args.thread_id or 'root'
+        events_file = Path(args.events_file) if args.events_file else Path(args.workspace) / 'work/swarm/events.jsonl'
+        board = EventBoard(events_file, args.thread_id, args.since, args.workspace)
+    else:
+        if not args.thread_id:
+            candidates = [metadata(path) for path in Path(args.sessions_dir).glob('*/*/*/*.jsonl')]
+            candidates = [meta for meta in candidates if meta and not meta['parent'] and meta['cwd'] and Path(meta['cwd']).resolve() == Path(args.workspace).resolve()]
+            if not candidates:
+                parser.error('本工作区未找到主 chat；请明确提供 --thread-id')
+            args.thread_id = max(candidates, key=lambda meta: meta['file'].stat().st_mtime)['id']
+        board = Board(args.sessions_dir, args.thread_id, args.since, args.workspace)
     board.refresh()
     server = DashboardServer(('127.0.0.1', args.port), board)
     url = f'http://127.0.0.1:{server.server_address[1]}/'

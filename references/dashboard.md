@@ -1,6 +1,6 @@
 # 本地 Swarm 看板
 
-Swarm HQ 读取当前聊天及其子 agent 的本地 Codex 运行记录，展示像素公司、成员、消息和协作关系。服务只绑定本机 `127.0.0.1`，会话数据留在本机。Three.js 随技能提供，刷新与动画由本地程序执行。
+Swarm HQ 读取当前会话及其子 agent 的进度，展示像素公司、成员、消息和协作关系。进度有两种来源：Codex 本机会话日志（`--source codex`，默认），或任何宿主通过[事件协议](event-protocol.md)上报的事件流（`--source events`）。服务只绑定本机 `127.0.0.1`，会话数据留在本机。Three.js 随技能提供，刷新与动画由本地程序执行。
 
 [启动](#启动) · [数据与交互](#数据与交互) · [验证](#验证)
 
@@ -12,6 +12,8 @@ Swarm HQ 读取当前聊天及其子 agent 的本地 Codex 运行记录，展示
 
 ```sh
 python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
+# 非 Codex 宿主：用事件流作为进度来源
+python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --port 0
 ```
 
 服务返回 `url`、`threadId`、`since` 和 `readOnly`。共享板启用时 `readOnly` 为 `false`，原生运行记录始终只读。
@@ -19,7 +21,7 @@ python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径
 - **聊天。** 默认按工作目录选择最近活动的主聊天。目录中有多个聊天时，核对返回的 `threadId`，需要时用 `--thread-id <真实会话ID>` 指定。从当前聊天取得真实 ID，只读取相关聊天。
 - **时间范围。** 默认从主聊天最近一次任务开始。用 `--since <ISO时间>` 指定下界。
 
-确认返回 URL 下的 `/api/state` 正常后，用 `open_in_codex` 的浏览器目标打开一次，并交付本机链接。缺少该工具时直接交付链接。新服务用 `--port 0` 选择空闲端口。
+确认返回 URL 下的 `/api/state` 正常后，用宿主的浏览器打开能力打开一次（如 Codex 的 `open_in_codex`），并交付本机链接。缺少该能力时直接交付链接。新服务用 `--port 0` 选择空闲端口。
 
 使用期间保留服务的执行会话。用户要求关闭时，在该会话中发送 Ctrl+C。服务由协作任务按需启动或复用。
 
@@ -32,7 +34,7 @@ python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径
 - **消息。** 展示可见的 assistant 消息与工具动作摘要。加密的跨 agent 正文显示为“正文未向本地看板开放”。
 - **关系和回放。** 连线来自真实派发、消息目标及会话父子关系。回放按已记录的事件展示关系。
 - **用量。** token 按响应生成时间归入窗口，沿完整父链发现成员并按响应 ID 去重。缓存输入包含在输入内。只有累计快照的成员使用估算值，缺项会在看板提示。
-- **共享板。** 原生记录只读。共享板支持发布消息、保存交接文件和请求提及唤醒。HTTP 接口限于同源共享板提交和受限交接文件读取。审批与停止通过 Codex 原生工具处理。
+- **共享板。** 原生记录只读。共享板支持发布消息、保存交接文件和请求提及唤醒。HTTP 接口限于同源共享板提交和受限交接文件读取。审批与停止通过宿主的原生工具处理。
 
 ## 验证
 

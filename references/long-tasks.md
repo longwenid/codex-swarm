@@ -2,6 +2,8 @@
 
 派发包自包含、长材料分组读取、阶段交接的订阅与短报约定。
 
+> 本页的工具名（`spawn_agent`、`followup_task`、`wait_agent`、`send_message`、`fork_turns`）是 Codex 的叫法，其他宿主按[宿主适配](host-adapters.md)映射到各自的工具。
+
 [长材料与多阶段任务](#长材料与多阶段任务) · [低上下文交接约定](#低上下文交接约定)
 
 ## 长材料与多阶段任务

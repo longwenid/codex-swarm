@@ -4,6 +4,7 @@
 The plan is the coordinator's pre-dispatch contract. The script is read-only: it never
 starts agents, touches the board or rewrites dashboard-members.json by itself.
 
+    python swarm_plan.py init --goal "..."          # write a plan.json skeleton and packet.md template
     python swarm_plan.py check plan.json            # validate, print waves
     python swarm_plan.py members plan.json --thread-id <id>   # validate, print membersFile JSON
     python swarm_plan.py brief plan.json --task <id>          # compact dispatch brief for one task
@@ -14,7 +15,7 @@ Add --solo when the host has no native subagents: independence problems become w
 import argparse
 import json
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 ROLES = ('executor', 'reviewer')
 
@@ -234,6 +235,56 @@ def verify(plan, state):
     return problems, notes
 
 
+SKELETON_STAGES = [('design', '方案'), ('build', '实现'), ('verify', '独立复核')]
+
+
+def skeleton(goal, stages):
+    """A plan that already passes `check`; edit owners, writes and acceptance for the real task."""
+    ids = [s['id'] for s in stages]
+    design, build, verify = (ids + ids[-1:] * 3)[:3] if len(ids) < 3 else (ids[0], ids[1], ids[-1])
+    return {
+        'goal': goal,
+        'packet': 'work/swarm/packet.md',
+        'stages': stages,
+        'tasks': [
+            {'id': 'spec', 'stage': design, 'owner': 'architect', 'role': 'executor', 'read_only': True,
+             'brief': '输出接口、边界与风险的约定', 'acceptance': ['约定文件覆盖全部接口与边界']},
+            {'id': 'build', 'stage': build, 'owner': 'builder', 'role': 'executor', 'writes': ['src'], 'depends_on': ['spec'],
+             'brief': '在可写范围内实现并自测', 'acceptance': ['自测通过', '不修改可写范围之外的文件']},
+            {'id': 'review', 'stage': verify, 'owner': 'reviewer', 'role': 'reviewer', 'reviews': ['build'], 'depends_on': ['build'],
+             'brief': '独立审查实现与回归范围', 'acceptance': ['逐项给出通过或缺陷结论']},
+        ],
+    }
+
+
+def packet_template(plan):
+    lines = ['# 任务包', '', '## 共同背景', '', f"目标：{plan['goal']}", '', '- 约束：（在这里写共同适用的约束、术语和已定约定）', '']
+    for task in plan['tasks']:
+        lines += [f"## {task['id']}", '', task['brief'], '', '- 详细要求：（补充）', '- 材料指针：（绝对路径）', '']
+    return '\n'.join(lines).rstrip('\n') + '\n'
+
+
+def init_files(goal, stage_specs, out, packet_out, force=False):
+    stages = []
+    for spec in stage_specs or []:
+        sid, _, title = spec.partition(':')
+        sid = sid.strip()
+        if not sid:
+            raise ValueError('stage needs an id, use id:title')
+        stages.append({'id': sid, 'title': (title or sid).strip()})
+    stages = stages or [{'id': i, 'title': t} for i, t in SKELETON_STAGES]
+    plan = skeleton(goal, stages)
+    out, packet_out = Path(out), Path(packet_out)
+    for path in (out, packet_out):
+        if path.exists() and not force:
+            raise ValueError(f'{path} already exists; use --force to overwrite')
+    out.parent.mkdir(parents=True, exist_ok=True)
+    packet_out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+    packet_out.write_text(packet_template(plan), encoding='utf-8', newline='\n')
+    return plan
+
+
 def load_state(source):
     if source.startswith(('http://', 'https://')):
         from urllib.request import urlopen
@@ -247,6 +298,12 @@ def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--solo', action='store_true', help='single-session mode: independence problems become warnings')
     sub = parser.add_subparsers(dest='command', required=True)
+    init = sub.add_parser('init', help='write a plan.json skeleton and a task packet template')
+    init.add_argument('--goal', required=True)
+    init.add_argument('--stages', nargs='*', help='stage specs as id:title (default design/build/verify)')
+    init.add_argument('--out', default='work/swarm/plan.json')
+    init.add_argument('--packet-out', default='work/swarm/packet.md')
+    init.add_argument('--force', action='store_true')
     check = sub.add_parser('check', parents=[common])
     check.add_argument('plan')
     out = sub.add_parser('members', parents=[common])
@@ -259,6 +316,15 @@ def main(argv=None):
     ver.add_argument('plan')
     ver.add_argument('--state', required=True, help='board URL (uses /api/state?brief=1) or a saved state JSON file')
     args = parser.parse_args(argv)
+    if args.command == 'init':
+        try:
+            plan = init_files(args.goal, args.stages, args.out, args.packet_out, args.force)
+        except (OSError, ValueError) as error:
+            print(json.dumps({'ok': False, 'error': str(error)}, ensure_ascii=False))
+            return 2
+        print(json.dumps({'ok': True, 'plan': args.out, 'packet': args.packet_out, 'tasks': [t['id'] for t in plan['tasks']],
+                          'next': 'edit owners/writes/acceptance, then run: swarm_plan.py check ' + args.out}, ensure_ascii=False, indent=2))
+        return 0
     plan = load(args.plan)
     errors, warnings, layers = validate(plan, solo=args.solo)
     if errors:

@@ -118,5 +118,32 @@ class SoloTests(unittest.TestCase):
             self.assertEqual(json.loads(buffer.getvalue())['order'], ['d', 'a', 'b', 'r'])
 
 
+class InitTests(unittest.TestCase):
+    def test_init_writes_a_plan_that_passes_check_and_refuses_overwrite(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            out, packet = Path(folder) / 'plan.json', Path(folder) / 'packet.md'
+            created = plan.init_files('ship it', None, out, packet)
+            errors, warnings, layers = plan.validate(created)
+            self.assertEqual(errors, [])
+            self.assertEqual(layers, [['spec'], ['build'], ['review']])
+            text = packet.read_text(encoding='utf-8')
+            self.assertIn('## 共同背景', text)
+            self.assertIn('## review', text)
+            with self.assertRaises(ValueError):
+                plan.init_files('again', None, out, packet)
+            plan.init_files('again', ['a:一', 'b'], out, packet, force=True)
+            self.assertEqual([s['id'] for s in plan.load(out)['stages']], ['a', 'b'])
+            self.assertEqual(plan.validate(plan.load(out))[0], [])
+
+    def test_init_cli_reports_error_for_bad_stage(self):
+        import contextlib, io, tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = plan.main(['init', '--goal', 'g', '--stages', ':x', '--out', str(Path(folder) / 'p.json'), '--packet-out', str(Path(folder) / 'k.md')])
+            self.assertEqual(code, 2)
+
+
 if __name__ == '__main__':
     unittest.main()

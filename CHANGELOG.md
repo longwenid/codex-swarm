@@ -2,6 +2,19 @@
 
 按版本记录协作流程、看板和发布包的变化。验证范围和历史用量数据随对应版本说明保留。
 
+## 1.5.1 · 2026-11-30
+
+- `swarm_events.py wrap`：包住一条命令，自动上报 working、completed 或 error（按退出码），透传输出与退出码；事件协议新增“自动上报”一节与宿主钩子示例。
+- 事件 `usage` 新增 `source`：`provider` 按权威用量显示，缺省或 `estimate` 继续提示含估算。
+- `swarm_plan.py init`：生成能通过 `check` 的计划骨架和任务包模板，不覆盖已有文件。
+- `batch-scripts.md`、`batch-review.md`、`host-bridge.md` 的长段落改写为短列表，约束内容不变。
+
+## 1.5.0 · 2026-11-30
+
+- 技能目标从 Codex 扩展为任何大模型或 agent 宿主：`SKILL.md` 与规则改用能力名（`spawn`、`message`、`wait`、`clean-context`），新增[宿主适配](references/host-adapters.md)说明 Codex、Antigravity、Claude Code 与自研框架的映射和接入步骤。
+- 新增宿主无关的事件流：[事件协议](references/event-protocol.md)、`scripts/swarm_events.py` 写入脚本，看板新增 `--source events`（`factory.py serve` 同步支持），不再依赖 Codex 会话日志；默认仍为 `--source codex`，Codex 用法不变。
+- Codex 专属内容（工具名、在线唤醒桥）在相关页面顶部标明，并指向适配表；README、发布元数据与第三方说明同步为宿主无关的表述。
+
 ## 1.4.6 · 2026-11-30
 
 - 新增[单会话模式](references/solo-mode.md)：宿主没有原生子 agent 工具时，按计划串行执行、明确标注“自检，非独立”，并给出升级到多成员的路径；`swarm_plan.py check --solo` 把独立性类错误降为警告并输出串行 `order`。

@@ -17,6 +17,6 @@ The project is distributed under the **Apache License 2.0**; the official text s
 
 ## Inspiration and development tools / 设计来源与开发工具
 
-Swarm Factory is an independent implementation inspired by the Gemini Swarm workflow. Execution uses Codex native subagents. Python, Node.js, browsers and optional Playwright are installed separately.
+Swarm Factory is an independent implementation inspired by the Gemini Swarm workflow. Execution uses the native subagent tools of the host (for example Codex, Antigravity or Claude Code); progress can come from Codex session logs or a host-neutral event feed. Python, Node.js, browsers and optional Playwright are installed separately.
 
-Swarm Factory 是以 Gemini Swarm 工作流为设计参考的独立实现，执行使用 Codex 原生子 agent。Python、Node.js、浏览器和可选的 Playwright 由使用者另行安装。
+Swarm Factory 是以 Gemini Swarm 工作流为设计参考的独立实现，执行使用宿主的原生子 agent 工具（如 Codex、Antigravity、Claude Code），进度可来自 Codex 会话日志或宿主无关的事件流。Python、Node.js、浏览器和可选的 Playwright 由使用者另行安装。

@@ -41,6 +41,8 @@
 
 ## 任务卡
 
+不想从零写 JSON 时，先运行 `python <skill-dir>/scripts/swarm_plan.py init --goal "一句话目标"`（可加 `--stages id:标题 ...`），它生成能通过 `check` 的 `work/swarm/plan.json` 骨架和 `packet.md` 模板，再改责任人、写入范围和验收条件；已存在的文件不会被覆盖，除非加 `--force`。
+
 每个任务以 JSON 对象记录，整份计划放在 `work/swarm/plan.json`（路径自定）：
 
 ```json

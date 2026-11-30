@@ -48,6 +48,12 @@
 !/docs/releases/v1.4.5.md
 !/docs/releases/v1.4.6.md
 !/references/solo-mode.md
+!/docs/releases/v1.5.0.md
+!/docs/releases/v1.5.1.md
+!/references/host-adapters.md
+!/references/event-protocol.md
+!/scripts/swarm_events.py
+!/tests/test_events_source.py
 !/docs/changelog-archive.md
 !/factory.py
 !/references/dashboard.md

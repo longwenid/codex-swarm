@@ -2,15 +2,15 @@
 
 English · [简体中文](README.zh-CN.md)
 
-A skill for coordinating Codex subagents on work that benefits from clear ownership and independent review. Use it to split a feature across modules, investigate several questions in parallel, or have a separate reviewer check a deliverable. **Swarm HQ** is the companion local dashboard.
+A host-agnostic skill for coordinating subagents on work that benefits from clear ownership and independent review. Any LLM agent host can use it: Codex, Antigravity, Claude Code or your own framework. Use it to split a feature across modules, investigate several questions in parallel, or have a separate reviewer check a deliverable. **Swarm HQ** is the companion local dashboard.
 
-Inspired by the Gemini Swarm workflow and built on Codex native subagent, messaging and wait tools.
+Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.4.6 · 2026-11-30.** Adds a single-session fallback (`--solo`) for hosts without native subagents and rewrites the longest reference paragraphs as short lists. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.6.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.5.1 · 2026-11-30.** Easier host onboarding: `swarm_events.py wrap` and hook examples report progress automatically, event usage can be marked `provider` or `estimate`, `swarm_plan.py init` writes a plan skeleton, and the batch and bridge references are rewritten as short lists. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.5.1.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
-You need **Python 3.10+** and Git. Collaboration requires Codex native subagent tools. The dashboard reads local Codex session records and uses bundled Three.js. Its 3D view requires a WebGL-capable browser.
+You need **Python 3.10+** and Git. Collaboration needs the host's subagent tools, or the single-session fallback. The dashboard reads Codex session logs or a host-neutral event feed and uses bundled Three.js. Its 3D view requires a WebGL-capable browser.
 
 Clone the repository outside the skill discovery directories. The installer creates a snapshot from the release allowlist and points the local `swarm` skill to it. Run the installer again after updating the source.
 
@@ -19,13 +19,22 @@ git clone 'https://github.com/<owner>/<repo>.git' /path/to/skills/swarm-factory
 python3 /path/to/skills/swarm-factory/tools/package_release.py --install-local
 ```
 
-In Codex, invoke the skill with `$swarm`.
+Invoke the skill with your host's skill mechanism (in Codex, `$swarm`). Other hosts: point the coordinator at `SKILL.md` and map the tools with the [host adapters](references/host-adapters.md).
 
 ```text
 $swarm Implement this feature, split independent work, and review the deliverables before handoff.
 $swarm Investigate these questions and save a report with supporting evidence.
 $swarm Open the dashboard.
 ```
+
+## Supported hosts
+
+| Capability | Codex | Antigravity | Claude Code | Other |
+| --- | --- | --- | --- | --- |
+| Spawn and wait | `spawn_agent`, `wait_agent` | `invoke_subagent` | Task tool | framework subagents |
+| Progress for the dashboard | session logs | event feed | event feed | event feed |
+
+The examples are illustrative; use whatever tools your host provides. Non-Codex hosts report progress with `scripts/swarm_events.py`, and the board reads it with `--source events`. [Host adapters](references/host-adapters.md) · [Event protocol](references/event-protocol.md) · [Single-session mode](references/solo-mode.md)
 
 ## How collaboration works
 
@@ -38,7 +47,7 @@ The detailed workflow covers teammate reuse, event waits, safe handoffs and usag
 
 ## Swarm HQ dashboard
 
-Swarm HQ shows activity, members, relationships and the shared message board for a selected Codex chat and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
+Swarm HQ shows activity, members, relationships and the shared message board for a selected session and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
 
 The dashboard starts or reuses a local service when collaboration begins and opens once the service is ready. The screenshots show the primarily Chinese interface using isolated sample members and messages. [Dashboard guide](references/dashboard.md)
 

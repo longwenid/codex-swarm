@@ -17,6 +17,15 @@ def slug(heading):
     return text.replace(' ', '-')
 
 
+def outside_fences(text):
+    fenced = False
+    for line in text.split('\n'):
+        if line.startswith('```'):
+            fenced = not fenced
+        elif not fenced:
+            yield line
+
+
 def headings(text):
     out, fenced = set(), False
     for line in text.split('\n'):
@@ -43,7 +52,7 @@ class MarkdownTests(unittest.TestCase):
                 self.assertFalse(b'\r' in data, 'use LF line endings')
                 self.assertTrue(text.endswith('\n') and not text.endswith('\n\n'), 'one trailing newline')
                 self.assertEqual(text.count('```') % 2, 0, 'unbalanced code fence')
-                self.assertEqual(sum(1 for line in text.split('\n') if line.startswith('# ')), 1, 'exactly one H1')
+                self.assertEqual(sum(1 for line in outside_fences(text) if line.startswith('# ')), 1, 'exactly one H1')
 
     def test_relative_links_and_anchors_resolve(self):
         cache = {}

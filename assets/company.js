@@ -37,10 +37,18 @@ function startOffice() {
      @keyframes sleepBob{0%,100%{margin-top:0;opacity:.82;filter:brightness(1)}50%{margin-top:-8px;opacity:1;filter:brightness(1.25)}}
      @media(prefers-reduced-motion:reduce){.office-sleep-label{animation:none}}
     .office-sleep-label[hidden]{display:none}
-    .office-wait-label{position:absolute;box-sizing:border-box;width:15px;height:15px;border:2px solid #e7bf69;border-radius:50%;background:#1a2b31;box-shadow:0 1px 3px #102330;transform:translate(-50%,-100%);pointer-events:none}
-    .office-wait-label::before{content:"";position:absolute;left:5px;top:2px;width:1px;height:5px;background:#e7bf69}
-    .office-wait-label::after{content:"";position:absolute;left:5px;top:6px;width:4px;height:1px;background:#e7bf69}
-    .office-wait-label[hidden]{display:none}
+    .office-wait-label,.office-alert-label{position:absolute;box-sizing:border-box;transform:translate(-50%,-100%);pointer-events:none;border-radius:999px;background-color:#12263e;animation:sleepBob 2.2s ease-in-out infinite}
+    .office-wait-label::after,.office-alert-label::after{content:"";position:absolute;left:50%;bottom:-9px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:#12263e}
+    .office-wait-label{width:30px;height:30px;border:2px solid #ffd27a;box-shadow:0 0 14px #ffc85a88,0 3px 0 #08111c;background-image:linear-gradient(#ffdc8f,#ffdc8f),linear-gradient(#ffdc8f,#ffdc8f);background-repeat:no-repeat;background-size:2px 10px,8px 2px;background-position:12px 4px,12px 12px}
+    .office-wait-label::after{border:2px solid #ffd27a}
+    .office-alert-label{min-width:30px;height:30px;padding:0 9px;border:2px solid #ff8b7d;color:#ffe4df;text-align:center;font:900 20px/26px ui-monospace,'Cascadia Mono',Consolas,monospace;text-shadow:0 0 8px #ff6b5f,0 0 16px #ff4a3a;box-shadow:0 0 14px #ff5a4a99,0 3px 0 #08111c}
+    .office-alert-label::after{border:2px solid #ff8b7d}
+    .office-wait-label[hidden],.office-alert-label[hidden]{display:none}
+    @media(prefers-reduced-motion:reduce){.office-wait-label,.office-alert-label{animation:none}}
+    .office-person-label[data-busy="true"]{border-color:#4dffc4;box-shadow:0 0 12px #4dffc466,0 3px 0 #05090d;animation:busyGlow 2s ease-in-out infinite}
+    .office-person-label[data-lifecycle="arriving"]{box-shadow:0 0 12px #83d9b866,0 3px 0 #05090d}.office-person-label[data-lifecycle="leaving"]{box-shadow:0 0 12px #d7b77f66,0 3px 0 #05090d}
+    @keyframes busyGlow{0%,100%{box-shadow:0 0 6px #4dffc433,0 3px 0 #05090d}50%{box-shadow:0 0 16px #4dffc499,0 3px 0 #05090d}}
+    @media(prefers-reduced-motion:reduce){.office-person-label[data-busy="true"]{animation:none}}
     .office-person-label.selected{border-color:#ffd666;background:#2f3a24f5;box-shadow:0 3px 0 #05090d,0 0 14px #ffd66655}
     .office-person-label[data-lifecycle="arriving"]{border-color:#83d9b8;background:#20443d}.office-person-label[data-lifecycle="leaving"]{border-color:#d7b77f;background:#403a2d}
     .office-person-label.hovered{border-color:#91d9d0;z-index:5}
@@ -67,7 +75,7 @@ function startOffice() {
   const labels = document.createElement('div');
   labels.className = 'office-label-layer';
   stage.append(labels);
-  const sleepLabels = new Map(), waitLabels = new Map();
+  const sleepLabels = new Map(), waitLabels = new Map(), alertLabels = new Map();
   const taskTooltip = document.createElement('div'); taskTooltip.id = 'officeTaskTooltip'; taskTooltip.className = 'office-task-tooltip'; taskTooltip.setAttribute('role', 'tooltip'); taskTooltip.hidden = true;
   const tooltipName = document.createElement('strong'), tooltipTask = document.createElement('p'); taskTooltip.append(tooltipName, tooltipTask); document.body.append(taskTooltip);
   const empty = document.createElement('div');
@@ -699,6 +707,7 @@ function startOffice() {
     const name = document.createElement('strong'), detail = document.createElement('small'); label.append(name, detail); labels.append(label);
     const sleepLabel = document.createElement('span'); sleepLabel.className = 'office-sleep-label'; sleepLabel.textContent = 'zzz'; sleepLabel.hidden = true; sleepLabel.setAttribute('aria-hidden', 'true'); labels.append(sleepLabel); sleepLabels.set(String(member.id), sleepLabel);
     const waitLabel = document.createElement('span'); waitLabel.className = 'office-wait-label'; waitLabel.hidden = true; waitLabel.setAttribute('role', 'img'); waitLabel.setAttribute('aria-label', '等待中，坐在个人工位等候'); labels.append(waitLabel); waitLabels.set(String(member.id), waitLabel);
+    const alertLabel = document.createElement('span'); alertLabel.className = 'office-alert-label'; alertLabel.textContent = '!'; alertLabel.hidden = true; alertLabel.setAttribute('role', 'img'); alertLabel.setAttribute('aria-label', '需要关注'); labels.append(alertLabel); alertLabels.set(String(member.id), alertLabel);
     label.addEventListener('click', (event) => { event.stopPropagation(); selectMember(String(member.id), false); });
     label.setAttribute('aria-describedby', 'officeTaskTooltip');
     const enter = () => { hoveredId = String(member.id); needsFrame = true; };
@@ -712,6 +721,7 @@ function startOffice() {
   function disposeActor(actor) {
     actor.group.removeFromParent(); actor.label.remove();
     sleepLabels.get(actor.id)?.remove(); sleepLabels.delete(actor.id); waitLabels.get(actor.id)?.remove(); waitLabels.delete(actor.id);
+    alertLabels.get(actor.id)?.remove(); alertLabels.delete(actor.id);
     actor.ring.geometry.dispose(); actor.ring.material.dispose(); actor.select.geometry.dispose(); actor.select.material.dispose();
   }
   function beginArrival(actor) {
@@ -816,7 +826,7 @@ function startOffice() {
       actor.label.removeAttribute('title');
       actor.label.setAttribute('aria-label', `${fullName}，${statusNames[member.status] || '状态未知'}，点击查看详情`);
       actor.ring.material.color.setHex(colorByStatus[member.status] || 0x9eafbd);
-      actor.alert.visible = member.status === 'error';
+      actor.alert.visible = false; // the error state is shown by the DOM bubble in updateLabels
       actor.cup.visible = false;
       actor.select.visible = selectedId === id;
     }
@@ -1001,6 +1011,17 @@ function startOffice() {
           const sx = (projected.x * .5 + .5) * width, sy = (-projected.y * .5 + .5) * height;
           if (projected.z >= -1 && projected.z <= 1 && sx > 12 && sx < width - 12 && sy > 20 && sy < height) {
             waitLabel.hidden = false; waitLabel.style.left = `${Math.round(sx)}px`; waitLabel.style.top = `${Math.round(sy - 4)}px`;
+          }
+        }
+      }
+      const alertLabel = alertLabels.get(actor.id);
+      if (alertLabel) {
+        alertLabel.hidden = true;
+        if (actor.member.status === 'error' && !actor.lifecycle && actor.id !== hoveredId && actor.id !== selectedId) {
+          actor.head.getWorldPosition(projected); projected.y += .6 * actor.group.scale.x; projected.project(camera);
+          const sx = (projected.x * .5 + .5) * width, sy = (-projected.y * .5 + .5) * height;
+          if (projected.z >= -1 && projected.z <= 1 && sx > 12 && sx < width - 12 && sy > 20 && sy < height) {
+            alertLabel.hidden = false; alertLabel.style.left = `${Math.round(sx)}px`; alertLabel.style.top = `${Math.round(sy - 4)}px`;
           }
         }
       }

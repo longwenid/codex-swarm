@@ -2,6 +2,8 @@
 
 以自然边界和上下文相关性决定是否换新身份。嵌套负责人换批与冷接续见[嵌套负责人与冷接续](nested-handoff.md)。
 
+> 本页的工具名（`spawn_agent`、`followup_task`、`wait_agent`、`send_message`、`fork_turns`）是 Codex 的叫法，其他宿主按[宿主适配](host-adapters.md)映射到各自的工具。
+
 [自然批次与安全接续](#自然批次与安全接续) · [交接文件与复核](#交接文件与复核) · [用量评估边界](#用量评估边界)
 
 ## 自然批次与安全接续

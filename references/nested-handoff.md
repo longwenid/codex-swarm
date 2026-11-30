@@ -2,6 +2,8 @@
 
 仅用于真实存在的负责人换批或用户暂停后的新会话接续，不是 root 直派小批次的额外流程。通用规则见[自然批次与安全接续](natural-batches.md)。
 
+> 本页的工具名（`spawn_agent`、`followup_task`、`wait_agent`、`send_message`、`fork_turns`）是 Codex 的叫法，其他宿主按[宿主适配](host-adapters.md)映射到各自的工具。
+
 [更换嵌套负责人](#更换嵌套负责人) · [用户暂停后接续](#用户暂停后接续)
 
 ## 更换嵌套负责人
