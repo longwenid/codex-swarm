@@ -8,6 +8,8 @@ starts agents, touches the board or rewrites dashboard-members.json by itself.
     python swarm_plan.py members plan.json --thread-id <id>   # validate, print membersFile JSON
     python swarm_plan.py brief plan.json --task <id>          # compact dispatch brief for one task
     python swarm_plan.py verify plan.json --state <board-url|state.json>   # compare plan with real members
+
+Add --solo when the host has no native subagents: independence problems become warnings and a serial `order` is printed.
 """
 import argparse
 import json
@@ -61,8 +63,11 @@ def waves(tasks):
     return layers, []
 
 
-def validate(plan):
+def validate(plan, solo=False):
+    """Return (errors, warnings, waves). With solo=True independence/coverage/parallel-write
+    problems are warnings, because one session runs the tasks serially and cannot be independent."""
     errors, warnings = [], []
+    soft = []
     if not isinstance(plan, dict):
         return ['plan must be a JSON object'], [], []
     if not str(plan.get('goal', '')).strip():
@@ -134,7 +139,7 @@ def validate(plan):
         scope = set(task.get('reviews', []))
         for other in scope | {a for t in scope if t in tasks for a in below[t]}:
             if other in tasks and tasks[other].get('owner') == task.get('owner') and other != tid:
-                errors.append(f'task {tid}: reviewer {task["owner"]} is not independent of {other}')
+                soft.append(f'task {tid}: reviewer {task["owner"]} is not independent of {other}')
     # Parallel write safety: tasks with no ordering between them must not overlap.
     ids = sorted(tasks)
     for i, a in enumerate(ids):
@@ -144,12 +149,16 @@ def validate(plan):
             for pa in tasks[a].get('writes', []):
                 for pb in tasks[b].get('writes', []):
                     if overlap(pa, pb):
-                        errors.append(f'tasks {a} and {b} may run in parallel but both write {pa} / {pb}; order them or split the scope')
+                        soft.append(f'tasks {a} and {b} may run in parallel but both write {pa} / {pb}; order them or split the scope')
     # Coverage: every writing executor has an independent reviewer downstream.
     reviewed = {t for task in tasks.values() if task.get('role') == 'reviewer' for t in task.get('reviews', [])}
     for tid, task in tasks.items():
         if task.get('role', 'executor') == 'executor' and task.get('writes') and tid not in reviewed:
-            errors.append(f'task {tid}: writes product files but no independent reviewer covers it')
+            soft.append(f'task {tid}: writes product files but no independent reviewer covers it')
+    if solo:
+        warnings.extend('[solo: self-check, not independent] ' + item for item in soft)
+    else:
+        errors.extend(soft)
     # Soft guidance
     for sid in stage_ids:
         if not any(t.get('stage') == sid for t in tasks.values()):
@@ -235,25 +244,29 @@ def load_state(source):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument('--solo', action='store_true', help='single-session mode: independence problems become warnings')
     sub = parser.add_subparsers(dest='command', required=True)
-    check = sub.add_parser('check')
+    check = sub.add_parser('check', parents=[common])
     check.add_argument('plan')
-    out = sub.add_parser('members')
+    out = sub.add_parser('members', parents=[common])
     out.add_argument('plan')
     out.add_argument('--thread-id', required=True)
-    brief = sub.add_parser('brief')
+    brief = sub.add_parser('brief', parents=[common])
     brief.add_argument('plan')
     brief.add_argument('--task', required=True)
-    ver = sub.add_parser('verify')
+    ver = sub.add_parser('verify', parents=[common])
     ver.add_argument('plan')
     ver.add_argument('--state', required=True, help='board URL (uses /api/state?brief=1) or a saved state JSON file')
     args = parser.parse_args(argv)
     plan = load(args.plan)
-    errors, warnings, layers = validate(plan)
+    errors, warnings, layers = validate(plan, solo=args.solo)
     if errors:
         print(json.dumps({'ok': False, 'errors': errors, 'warnings': warnings}, ensure_ascii=False, indent=2))
         return 1
     result = {'ok': True, 'warnings': warnings, 'waves': layers}
+    if args.solo:
+        result['order'] = [tid for layer in layers for tid in layer]
     if args.command == 'brief':
         ids = {t['id'] for t in plan['tasks']}
         if args.task not in ids:

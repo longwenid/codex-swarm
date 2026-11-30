@@ -6,7 +6,7 @@ A skill for coordinating Codex subagents on work that benefits from clear owners
 
 Inspired by the Gemini Swarm workflow and built on Codex native subagent, messaging and wait tools.
 
-**Current release · 1.4.5 · 2026-11-30.** SKILL.md is slimmed to the core flow, repeated rules are consolidated, dispatch briefs are generated from a shared task packet, and coordinators read a compact `/api/state?brief=1`. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.5.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.4.6 · 2026-11-30.** Adds a single-session fallback (`--solo`) for hosts without native subagents and rewrites the longest reference paragraphs as short lists. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.6.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 

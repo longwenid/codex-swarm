@@ -2,12 +2,12 @@
 name: swarm
 description: 使用 Codex 原生子 agent 分工并行、共享进度和独立复核。用户调用 $swarm、要求 swarm 模式或蜂群协作，或要求打开 swarm 看板时使用。
 metadata:
-  version: "1.4.5"
+  version: "1.4.6"
 ---
 
 # Codex Swarm
 
-仅用当前会话的原生子 agent 工具派发、通信和等待。成员共享工作区，遵循宿主的并发、模型、权限和停止约束。缺少原生工具时说明限制。只有实际派发后才报告已使用 swarm 协作。
+仅用当前会话的原生子 agent 工具派发、通信和等待。成员共享工作区，遵循宿主的并发、模型、权限和停止约束。缺少原生工具时走[单会话模式](references/solo-mode.md)并如实说明限制。只有实际派发后才报告已使用 swarm 协作。
 
 ## 1. 启动看板
 
@@ -44,6 +44,7 @@ metadata:
 
 | 场景 | 文件 |
 | --- | --- |
+| 宿主没有原生子 agent 工具 | [单会话模式](references/solo-mode.md) |
 | 选用哪种交接方式 | [交接决策表](references/shared-board.md#选哪种交接方式) |
 | 文件递交、提及、投递状态 | [共享板交接](references/bus-handoff.md) |
 | 工具变更、验收范围 | [生命周期与验收](references/lifecycle.md#验收范围与工具变更) |

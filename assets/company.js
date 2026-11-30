@@ -32,7 +32,10 @@ function startOffice() {
     .office-person-label small{display:none}
     .office-task-tooltip{position:fixed;z-index:100;box-sizing:border-box;width:230px;max-width:calc(100vw - 16px);padding:10px 12px;border:2px solid #3f6a75;border-radius:4px;background:#0c1820f5;color:#d8e9e8;font:13px/1.55 system-ui,sans-serif;box-shadow:0 8px 24px #0004;pointer-events:none;transform:translateX(-50%);overflow:hidden}
     .office-task-tooltip[hidden]{display:none}.office-task-tooltip strong{display:block;font-size:13px;margin-bottom:4px;color:#abdfca}.office-task-tooltip p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-    .office-sleep-label{position:absolute;transform:translate(-50%,-100%);color:#b5c9ea;text-shadow:0 1px 3px #102330;font:600 15px/1.2 ui-monospace,monospace;letter-spacing:2px;pointer-events:none}
+    .office-sleep-label{position:absolute;transform:translate(-50%,-100%);padding:3px 11px 4px;border:2px solid #8fc4ff;border-radius:999px;background:#12263ee6;color:#e4f2ff;font:800 20px/1.1 ui-monospace,'Cascadia Mono',Consolas,monospace;font-style:italic;letter-spacing:3px;text-shadow:0 0 8px #6fb6ff,0 0 16px #4a90ff;box-shadow:0 0 14px #4a90ff88,0 3px 0 #08111c;pointer-events:none;white-space:nowrap;animation:sleepBob 2.2s ease-in-out infinite}
+     .office-sleep-label::after{content:"";position:absolute;left:50%;bottom:-9px;width:8px;height:8px;margin-left:-4px;border:2px solid #8fc4ff;border-radius:50%;background:#12263e}
+     @keyframes sleepBob{0%,100%{margin-top:0;opacity:.82;filter:brightness(1)}50%{margin-top:-8px;opacity:1;filter:brightness(1.25)}}
+     @media(prefers-reduced-motion:reduce){.office-sleep-label{animation:none}}
     .office-sleep-label[hidden]{display:none}
     .office-wait-label{position:absolute;box-sizing:border-box;width:15px;height:15px;border:2px solid #e7bf69;border-radius:50%;background:#1a2b31;box-shadow:0 1px 3px #102330;transform:translate(-50%,-100%);pointer-events:none}
     .office-wait-label::before{content:"";position:absolute;left:5px;top:2px;width:1px;height:5px;background:#e7bf69}
@@ -983,7 +986,7 @@ function startOffice() {
       if (sleepLabel) {
         sleepLabel.hidden = true;
         if (actor.isSleeping && actor.id !== hoveredId && actor.id !== selectedId) {
-          actor.head.getWorldPosition(projected); projected.y += .35 * actor.group.scale.x; projected.project(camera);
+          actor.head.getWorldPosition(projected); projected.y += .6 * actor.group.scale.x; projected.project(camera);
           const sx = (projected.x * .5 + .5) * width, sy = (-projected.y * .5 + .5) * height;
           if (projected.z >= -1 && projected.z <= 1 && sx > 12 && sx < width - 12 && sy > 20 && sy < height) {
             sleepLabel.hidden = false; sleepLabel.style.left = `${Math.round(sx)}px`; sleepLabel.style.top = `${Math.round(sy - 4)}px`;

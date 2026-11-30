@@ -95,5 +95,28 @@ class BoardBriefTests(unittest.TestCase):
         self.assertEqual(brief['sharedBoard']['bridge'], 'offline')
 
 
+class SoloTests(unittest.TestCase):
+    def test_solo_downgrades_independence_but_keeps_other_rules(self):
+        p = good(); p['tasks'][3]['owner'] = 'alice'; p['tasks'][3]['reviews'] = ['a']
+        errors, warnings, layers = plan.validate(p)
+        self.assertTrue(errors)
+        errors, warnings, layers = plan.validate(p, solo=True)
+        self.assertEqual(errors, [])
+        self.assertTrue(any('solo' in w for w in warnings))
+        p['tasks'][1]['acceptance'] = []
+        self.assertTrue(any('acceptance' in e for e in plan.validate(p, solo=True)[0]))
+
+    def test_cli_prints_serial_order(self):
+        import contextlib, io, json, tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'plan.json'
+            path.write_text(json.dumps(good()), encoding='utf-8')
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = plan.main(['check', str(path), '--solo'])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(buffer.getvalue())['order'], ['d', 'a', 'b', 'r'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -8,6 +8,7 @@
 
 | 层 | 文件 | 内容 |
 | --- | --- | --- |
+| 降级 | [solo-mode.md](solo-mode.md) | 无原生子 agent 工具时的单会话顺序模式与自检说明 |
 | 交接 | [bus-handoff.md](bus-handoff.md) | 发布与读取交接文件、投递状态、原生派发、认领与释放 |
 | 协作约定 | [long-tasks.md](long-tasks.md) | 长材料、多阶段任务、低上下文交接与短报 |
 | 协作约定 | [lifecycle.md](lifecycle.md) | 成员复用、职责闭合、复核覆盖、验收范围与工具变更 |
