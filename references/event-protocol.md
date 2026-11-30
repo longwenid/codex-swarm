@@ -30,7 +30,7 @@
 
 **`message`**：成员发出的消息。`kind` 为 `message`、`assignment`、`result`、`tool`、`status`；`text` 最多 5000 字；`to` 是接收成员 ID 数组，用于画关系线。
 
-**`usage`**：成员的累计用量，字段 `input`、`cached`、`output`、`turns`，均为非负整数。看板按最新值显示。可带 `source`：`provider` 表示来自模型 API 的返回值，看板按权威用量显示；缺省或 `estimate` 表示宿主自己估算，看板会提示用量含估算。
+**`usage`**：成员的累计用量，字段 `input`、`cached`、`output`、`turns`，均为非负整数。看板按最新值显示。可带 `source`：`provider` 表示来自模型 API 的返回值，看板按权威用量显示；缺省或 `estimate` 表示宿主自己估算，看板会提示用量含估算。在 ZCode 里不必手写：事件来源的看板可以直接读取会话记录的用量，没覆盖到的成员才用这里的事件，见[看板指南](dashboard.md#启动)。
 
 示例：
 

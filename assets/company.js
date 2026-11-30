@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { retainedStages, controlTransitionRoute, planOffice, workstationRoute, isEmployed, companyEntrance, arrivalRoute, departureRoute } from './office-layout.js';
+import { officeStyles } from './office-styles.js';
+import { createProps } from './office-props.js';
+import { buildActorModel } from './office-actor.js';
 
 // This scene is a view of the board's real members; it never creates demo workers.
 const stage = document.getElementById('officeStage');
@@ -23,40 +26,7 @@ function startOffice() {
     return;
   }
   const style = document.createElement('style');
-  style.textContent = `
-    #officeStage{position:relative;overflow:hidden;isolation:isolate;touch-action:none;min-height:360px}
-    #officeStage>canvas{display:block;width:100%;height:100%;outline:none;image-rendering:pixelated}
-    .office-label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
-    .office-person-label{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:82px;min-width:82px;max-width:82px;height:25px;padding:4px 7px;border:2px solid #3b5566;border-radius:3px;background:#0d1822ee;color:#f0f8f4;font:600 11px/1.2 'Cascadia Mono',ui-monospace,Consolas,system-ui,sans-serif;white-space:nowrap;box-shadow:0 3px 0 #05090d,0 6px 12px #0006;transform:translate(-50%,-100%);transition:background .15s,border-color .15s;pointer-events:auto;cursor:pointer}
-    .office-person-label strong{display:block;overflow:hidden;text-overflow:ellipsis;max-width:83px;font-weight:500}.office-person-label::before{content:"";width:6px;height:6px;border-radius:0;background:#aabed0;flex:none}.office-person-label[data-status="working"]::before{background:#4dffc4;box-shadow:0 0 6px #4dffc4}.office-person-label[data-status="completed"]::before{background:#e4c87c}.office-person-label[data-status="stopped"]::before{background:#8a9b9e}.office-person-label[data-status="error"]::before{background:#f09590}
-    .office-person-label small{display:none}
-    .office-task-tooltip{position:fixed;z-index:100;box-sizing:border-box;width:230px;max-width:calc(100vw - 16px);padding:10px 12px;border:2px solid #3f6a75;border-radius:4px;background:#0c1820f5;color:#d8e9e8;font:13px/1.55 system-ui,sans-serif;box-shadow:0 8px 24px #0004;pointer-events:none;transform:translateX(-50%);overflow:hidden}
-    .office-task-tooltip[hidden]{display:none}.office-task-tooltip strong{display:block;font-size:13px;margin-bottom:4px;color:#abdfca}.office-task-tooltip p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-    .office-sleep-label{position:absolute;transform:translate(-50%,-100%);padding:3px 11px 4px;border:2px solid #8fc4ff;border-radius:999px;background:#12263ee6;color:#e4f2ff;font:800 20px/1.1 ui-monospace,'Cascadia Mono',Consolas,monospace;font-style:italic;letter-spacing:3px;text-shadow:0 0 8px #6fb6ff,0 0 16px #4a90ff;box-shadow:0 0 14px #4a90ff88,0 3px 0 #08111c;pointer-events:none;white-space:nowrap;animation:sleepBob 2.2s ease-in-out infinite}
-     .office-sleep-label::after{content:"";position:absolute;left:50%;bottom:-9px;width:8px;height:8px;margin-left:-4px;border:2px solid #8fc4ff;border-radius:50%;background:#12263e}
-     @keyframes sleepBob{0%,100%{margin-top:0;opacity:.82;filter:brightness(1)}50%{margin-top:-8px;opacity:1;filter:brightness(1.25)}}
-     @media(prefers-reduced-motion:reduce){.office-sleep-label{animation:none}}
-    .office-sleep-label[hidden]{display:none}
-    .office-wait-label,.office-alert-label{position:absolute;box-sizing:border-box;transform:translate(-50%,-100%);pointer-events:none;border-radius:999px;background-color:#12263e;animation:sleepBob 2.2s ease-in-out infinite}
-    .office-wait-label::after,.office-alert-label::after{content:"";position:absolute;left:50%;bottom:-9px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:#12263e}
-    .office-wait-label{width:30px;height:30px;border:2px solid #ffd27a;box-shadow:0 0 14px #ffc85a88,0 3px 0 #08111c;background-image:linear-gradient(#ffdc8f,#ffdc8f),linear-gradient(#ffdc8f,#ffdc8f);background-repeat:no-repeat;background-size:2px 10px,8px 2px;background-position:12px 4px,12px 12px}
-    .office-wait-label::after{border:2px solid #ffd27a}
-    .office-alert-label{min-width:30px;height:30px;padding:0 9px;border:2px solid #ff8b7d;color:#ffe4df;text-align:center;font:900 20px/26px ui-monospace,'Cascadia Mono',Consolas,monospace;text-shadow:0 0 8px #ff6b5f,0 0 16px #ff4a3a;box-shadow:0 0 14px #ff5a4a99,0 3px 0 #08111c}
-    .office-alert-label::after{border:2px solid #ff8b7d}
-    .office-wait-label[hidden],.office-alert-label[hidden]{display:none}
-    @media(prefers-reduced-motion:reduce){.office-wait-label,.office-alert-label{animation:none}}
-    .office-person-label[data-busy="true"]{border-color:#4dffc4;box-shadow:0 0 12px #4dffc466,0 3px 0 #05090d;animation:busyGlow 2s ease-in-out infinite}
-    .office-person-label[data-lifecycle="arriving"]{box-shadow:0 0 12px #83d9b866,0 3px 0 #05090d}.office-person-label[data-lifecycle="leaving"]{box-shadow:0 0 12px #d7b77f66,0 3px 0 #05090d}
-    @keyframes busyGlow{0%,100%{box-shadow:0 0 6px #4dffc433,0 3px 0 #05090d}50%{box-shadow:0 0 16px #4dffc499,0 3px 0 #05090d}}
-    @media(prefers-reduced-motion:reduce){.office-person-label[data-busy="true"]{animation:none}}
-    .office-person-label.selected{border-color:#ffd666;background:#2f3a24f5;box-shadow:0 3px 0 #05090d,0 0 14px #ffd66655}
-    .office-person-label[data-lifecycle="arriving"]{border-color:#83d9b8;background:#20443d}.office-person-label[data-lifecycle="leaving"]{border-color:#d7b77f;background:#403a2d}
-    .office-person-label.hovered{border-color:#91d9d0;z-index:5}
-    .office-person-label[data-status="error"] small{color:#ffaaa1}
-    .office-person-label[data-status="working"] small{color:#8de0c6}
-    .office-person-label[data-status="completed"] small{color:#e9d087}
-    .office-empty{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:90%;padding:8px 14px;border:1px solid #73949d33;border-radius:9px;background:#152830e6;color:#b9cfce;font:12px/1.6 system-ui;text-align:center;pointer-events:none;z-index:3}
-  `;
+  style.textContent = officeStyles;
   stage.append(style);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.shadowMap.enabled = true;
@@ -140,74 +110,18 @@ function startOffice() {
   };
   const glow = (parent, x, y, z, w, h, d, color) => { const m = box(parent, x, y, z, w, h, d, color, false); m.material = mat(color, true); return m; };
   const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
-  function tiled(mesh, w, d, a, b) {
-    const c = document.createElement('canvas'); c.width = c.height = 16; const x = c.getContext('2d');
-    x.fillStyle = '#' + a.getHexString(); x.fillRect(0, 0, 16, 16); x.fillStyle = '#' + b.getHexString(); x.fillRect(0, 0, 8, 8); x.fillRect(8, 8, 8, 8);
-    x.fillStyle = '#00000030'; x.fillRect(0, 0, 16, 1); x.fillRect(0, 0, 1, 16);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(Math.max(1, Math.round(w / 1.2)), Math.max(1, Math.round(d / 1.2)));
-    textTextures.push(t); const m = new THREE.MeshStandardMaterial({ map: t, roughness: .7 }); layoutMaterials.push(m); mesh.material = m; return mesh;
-  }
   const cylinder = (parent, x, y, z, r, h, color) => {
     const mesh = new THREE.Mesh(cylinderGeometry, mat(color));
     mesh.position.set(x, y, z); mesh.scale.set(r, h, r); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh;
   };
   const staticGroup = new THREE.Group(); scene.add(staticGroup);
   const textTextures = [];
-  function sign(text, x, z, color) {
-    const g = new THREE.Group(); g.position.set(x, .08, z); g.rotation.y = 0; staticGroup.add(g);
-    // Compact wall plaque: no freestanding frame between the camera and the people.
-    box(g, 0, 1.75, 0, 6.4, 1.1, .16, 0x0f1b24);
-    glow(g, 0, 2.33, 0, 6.5, .08, .18, color);
-    glow(g, 0, 1.17, 0, 6.5, .06, .18, color);
-    for (const s of [-1, 1]) { box(g, s * 3.1, 1.0, .02, .12, 1.0, .1, 0x2a3a4a); }
-    const canvas = document.createElement('canvas'); canvas.width = 1220; canvas.height = 180;
-    const c = canvas.getContext('2d'); c.fillStyle = '#0b1620'; c.fillRect(0, 0, 1220, 180); c.fillStyle = '#ffffff0d'; for (let y = 0; y < 180; y += 6) c.fillRect(0, y, 1220, 2);
-    c.fillStyle = '#' + new THREE.Color(color).getHexString(); c.fillRect(0, 0, 14, 180); c.fillRect(1206, 0, 14, 180);
-    let fs = 124; const label = String(text); c.textAlign = 'center'; c.textBaseline = 'middle';
-    do { c.font = `bold ${fs}px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif`; fs -= 4; } while (c.measureText(label).width > 1100 && fs > 40);
-    c.shadowColor = '#' + new THREE.Color(color).getHexString(); c.shadowBlur = 18; c.fillStyle = '#f2fffa'; c.fillText(label, 610, 94);
-    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4; texture.minFilter = THREE.LinearFilter; textTextures.push(texture);
-    const faceMaterial = new THREE.MeshBasicMaterial({ map: texture }); layoutMaterials.push(faceMaterial);
-    const face = new THREE.Mesh(boxGeometry, faceMaterial); face.position.set(0, 1.75, .102); face.scale.set(6.1, .9, .025); g.add(face);
-    return g;
-  }
   const layoutMaterials = [];
+  const { tiled, sign, plant, roomDetails, desk, officeChair, executiveDesk } = createProps({ THREE, box, glow, cylinder, mat, mix, boxGeometry, staticGroup, textTextures, layoutMaterials });
   function clearArchitecture() {
     staticGroup.clear();
     for (const texture of textTextures.splice(0)) texture.dispose();
     for (const material of layoutMaterials.splice(0)) material.dispose();
-  }
-  function plant(x, z) {
-    box(staticGroup, x, .3, z, .6, .6, .6, 0xc2704a);
-    box(staticGroup, x, .62, z, .66, .08, .66, 0x8f4e32);
-    box(staticGroup, x, .85, z, .65, .8, .6, 0x2f9e63);
-    box(staticGroup, x + .15, 1.2, z, .5, .55, .48, 0x58d58a);
-    box(staticGroup, x - .2, 1.35, z, .3, .4, .3, 0x8cf0a8);
-  }
-  function roomDetails(room) {
-    const side = Math.sign(room.x) || 1, bz = room.back;
-    const rr = (n) => { let s = (room.index + 3) * 9301 + n * 49297; s = (s * 233280 + 1) % 233280; return s / 233280; };
-    const sx = room.x - side * 4.3, sz = bz + .5;
-    box(staticGroup, sx, .95, sz, 2.1, 1.9, .5, 0x4a3426);
-    for (let sh = 0; sh < 4; sh++) {
-      box(staticGroup, sx, .12 + sh * .52, sz - .02, 2.0, .06, .5, 0x6a4a34);
-      let bx = sx - .9; let n = 0;
-      while (bx < sx + .85) { const w = .1 + rr(sh * 20 + n) * .1, h = .28 + rr(sh * 20 + n + 7) * .14; box(staticGroup, bx + w / 2, .15 + sh * .52 + h / 2, sz - .02, w, h, .3, [0xe05a5a, 0x4fb8ff, 0xffd166, 0x7fe0a8, 0xb48cff, 0xf2f2f2][Math.floor(rr(sh * 20 + n + 3) * 6)], false); bx += w + .02; n++; }
-    }
-    const cx = room.x + side * 3.5;
-    box(staticGroup, cx, .45, bz + .6, .6, .9, .5, 0xdfe8ef); glow(staticGroup, cx, 1.2, bz + .6, .42, .55, .4, 0x7fd8ff); box(staticGroup, cx, .62, bz + .34, .12, .1, .08, 0x2b3544, false);
-    const wx = room.x - side * 1.6;
-    box(staticGroup, wx, .55, bz + 1.1, 1.7, 1.1, .08, 0xf2f4f6);
-    for (let i = 0; i < 4; i++) glow(staticGroup, wx - .4 + (i % 2) * .5, .9 - i * .15, bz + 1.15, .5 + (i % 3) * .15, .04, .02, [0xff7fa6, 0x4fb8ff, 0x3fe0b4, 0xffb347][i]);
-    box(staticGroup, wx, .06, bz + 1.1, 1.8, .06, .5, 0x3a4048);
-    box(staticGroup, room.x + side * 5.1, .62, bz + .11, .5, .5, .04, 0x10161e); glow(staticGroup, room.x + side * 5.1, .62, bz + .13, .08, .08, .02, 0xffffff);
-    for (let row = 0; row < Math.ceil(room.seatCount / 3); row++) {
-      const rz = bz + 3.2 + row * 3.6;
-      box(staticGroup, room.x, .072, rz, room.w - 1.4, .012, 2.5, mix(room.color, 0x101820, .62).getHex(), false);
-      glow(staticGroup, room.x, .08, rz - 1.27, room.w - 1.4, .008, .04, room.color);
-      glow(staticGroup, room.x, .08, rz + 1.27, room.w - 1.4, .008, .04, room.color);
-    }
   }
   function buildArchitecture(plan) {
     clearArchitecture();
@@ -292,54 +206,6 @@ function startOffice() {
   const rootIdle = (m) => !!m.isRoot && ['waiting', 'completed', 'stopped'].includes(m.status);
   const roomFor = (m) => m.isRoot ? '__control__' : String(m.stageId || '__unassigned__');
 
-  function desk(color) {
-    const g = new THREE.Group();
-    box(g, 0, .75, 0, 1.5, .14, .83, 0xc99a68);
-    box(g, 0, .83, -.02, 1.44, .02, .77, 0xe0b583, false);
-    box(g, -.58, .37, 0, .09, .73, .6, 0x2b3544); box(g, .58, .37, 0, .09, .73, .6, 0x2b3544);
-    box(g, 0, 1.16, .18, .92, .66, .09, 0x10161e);
-    const screen = box(g, 0, 1.17, .121, .78, .49, .023, color, false); screen.material = mat(color, true);
-    box(g, 0, .9, .19, .07, .25, .07, 0x2b3544);
-    box(g, 0, .86, -.3, .63, .035, .21, 0x1c2430);
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) box(g, -.24 + i * .16, .88, -.35 + j * .08, .12, .015, .06, 0x39465a, false);
-    box(g, .5, .9, .1, .3, .03, .22, 0xfff3d0, false);
-    box(g, -.4, .93, -.05, .05, .2, .05, 0x2b3544); glow(g, -.4, 1.06, -.05, .14, .05, .14, 0xfff0b0);
-    glow(g, .53, .86, -.28, .1, .045, .14, 0xff7fa6);
-    box(g, -.6, .9, .1, .16, .16, .16, 0xf2f2f2); box(g, -.6, .99, .1, .12, .02, .12, 0x6b4a32);
-    for (let i = 0; i < 3; i++) box(g, -.27 + i * .12, 1.28 - i * .085, .102, .23 + i * .12, .023, .008, 0xdae9d1, false);
-    box(g, 0, .43, -.86, .65, .13, .59, 0x3a4d7a);
-    box(g, 0, .67, -1.13, .66, .48, .1, 0x4b62a0);
-    cylinder(g, 0, .22, -.86, .08, .35, 0x1b2230);
-    box(g, 0, .08, -.86, .7, .07, .08, 0x1b2230);
-    return g;
-  }
-  function officeChair() {
-    const g = new THREE.Group();
-    box(g, 0, .43, 0, .82, .13, .72, 0x3a4d7a);
-    box(g, 0, .78, .35, .84, .65, .14, 0x4b62a0);
-    for (const side of [-1, 1]) {
-      // Armless sides allow a seated person to step out into the row aisle.
-      box(g, side * .3, .21, .23, .09, .43, .09, 0x435a59);
-      box(g, side * .3, .21, -.23, .09, .43, .09, 0x435a59);
-    }
-    return g;
-  }
-  function executiveDesk() {
-    const g = new THREE.Group(); g.userData.kind = 'executive-desk';
-    box(g, 0, 1.02, 0, 3.1, .2, 1.25, 0x5a3b2a);
-    glow(g, 0, 1.125, 0, 3.1, .02, 1.25, 0xe8b64c);
-    box(g, 0, .53, .48, 2.9, .9, .16, 0x3a2a22);
-    for (const side of [-1, 1]) box(g, side * 1.12, .51, 0, .58, .94, 1.08, 0x472f24);
-    box(g, -.5, 1.42, .17, .9, .57, .12, 0x233e46); box(g, -.5, 1.18, .17, .12, .3, .12, 0x526d70);
-    box(g, -.5, 1.14, -.33, .75, .035, .23, 0xb5b9a1);
-    const phone = new THREE.Group(); phone.position.set(.8, 1.17, -.13); g.add(phone); phone.userData.kind = 'desk-phone';
-    box(phone, 0, 0, 0, .55, .11, .34, 0x223d43); box(phone, 0, .1, 0, .6, .1, .13, 0x3d5b60);
-    const tray = new THREE.Group(); tray.position.set(.75, 1.17, .32); g.add(tray); tray.userData.kind = 'document-tray';
-    box(tray, 0, 0, 0, .55, .06, .36, 0xa8b8aa); box(tray, 0, .045, 0, .43, .025, .27, 0xe6dcc4);
-    box(g, 0, .45, -.98, .92, .17, .85, 0x324b4a); box(g, 0, .98, -1.31, .94, 1.18, .18, 0x324b4a);
-    cylinder(g, 0, .23, -.98, .12, .4, 0x3e5554); box(g, 0, .07, -.98, 1, .1, .1, 0x3e5554);
-    return g;
-  }
   const personalStations = new Map(), seatFurniture = new Map();
   let inventoryRooms = [], inventoryKey = null;
   function restoreInventory() {
@@ -636,73 +502,8 @@ function startOffice() {
 
   function makeActor(member) {
     const seed = hash(member.id);
-    const role = member.isRoot || member.role === 'coordinator' ? 'coordinator' : member.role || 'worker';
-    const jacket = role === 'coordinator' ? 0x20c9a6 : role === 'verifier' ? 0xffb347 : [0x7a7cff, 0x45a8ff, 0xc17bff][seed % 3];
-    const skin = [0xf0c8a0, 0xd9a277, 0xb67d5b, 0xe7b990, 0x8e624c][(seed >>> 3) % 5];
-    const hair = [0x3c3732, 0x6b4b36, 0xc49b63, 0x283c42, 0x806153][(seed >>> 7) % 5];
-    const group = new THREE.Group(); actorGroup.add(group);
-    const body = new THREE.Group(); group.add(body);
-    box(body, 0, .77, 0, .49, .57, .29, jacket);
-        box(body, 0, .75, -.153, .065, .46, .022, 0xdde1cd);
-    box(body, 0, .98, -.15, .26, .07, .04, 0xffffff);
-    if (role === 'coordinator') box(body, 0, .82, -.16, .07, .34, .02, 0xd23c4e);
-    box(body, 0, .5, 0, .51, .07, .31, 0x1a1f2b); box(body, 0, .5, -.16, .08, .06, .02, 0xd9c27a, false);
-    box(body, .13, .85, -.165, .12, .17, .015, 0xffffff, false); box(body, .13, .91, -.172, .1, .05, .01, role === 'verifier' ? 0xffb347 : 0x45b6ff, false);
-    box(body, 0, 1.08, 0, .14, .14, .16, skin);
-    const head = new THREE.Group(); head.position.set(0, 1.32, 0); body.add(head);
-    box(head, 0, 0, 0, .48, .47, .41, skin);
-    box(head, 0, .25, .025, .53, .15, .46, hair);
-    box(head, -.23, .09, .08, .08, .29, .35, hair);
-    if (seed % 2) box(head, .23, .11, .12, .09, .25, .25, hair);
-        box(head, -.255, -.02, 0, .05, .12, .1, skin); box(head, .255, -.02, 0, .05, .12, .1, skin);
-    const hairStyle = (seed >>> 11) % 3;
-    if (hairStyle === 1) { box(head, 0, -.08, .2, .52, .55, .1, hair); box(head, -.27, -.1, .08, .06, .4, .3, hair); box(head, .27, -.1, .08, .06, .4, .3, hair); }
-    else if (hairStyle === 2) { box(head, 0, .4, .02, .22, .16, .22, hair); box(head, 0, .24, .2, .5, .2, .12, hair); }
-    else box(head, 0, .12, .22, .5, .38, .06, hair);
-    box(head, -.115, .015, -.214, .058, .061, .021, 0x253437, false);
-    box(head, .115, .015, -.214, .058, .061, .021, 0x253437, false);
-    box(head, 0, -.115, -.216, .12, .027, .02, 0xb66f60, false);
-    if (role === 'coordinator') {
-      box(head, 0, .36, 0, .55, .12, .47, 0xe6ca7a);
-      box(head, 0, .32, -.28, .57, .065, .17, 0xe6ca7a);
-    } else if (role === 'verifier') {
-      box(head, -.115, .015, -.232, .18, .14, .035, 0x394d52);
-      box(head, .115, .015, -.232, .18, .14, .035, 0x394d52);
-      box(head, 0, .025, -.233, .09, .025, .034, 0x394d52);
-      box(head, -.115, .03, -.253, .11, .075, .018, 0x9dc5b8, false);
-      box(head, .115, .03, -.253, .11, .075, .018, 0x9dc5b8, false);
-    } else {
-      box(head, -.29, .01, 0, .1, .22, .23, 0x374e5b);
-      box(head, .29, .01, 0, .1, .22, .23, 0x374e5b);
-      box(head, 0, .35, .02, .57, .065, .11, 0x374e5b);
-    }
-    const elbows = [], knees = [], shins = [], feet = [];
-    const arms = [-1, 1].map((side) => {
-      const pivot = new THREE.Group(); pivot.position.set(side * .32, .96, 0); body.add(pivot);
-      box(pivot, 0, -.12, 0, .18, .26, .24, jacket);
-      const elbow = new THREE.Group(); elbow.position.y = -.25; pivot.add(elbow); elbows.push(elbow);
-      box(elbow, 0, -.105, 0, .16, .23, .19, jacket);
-      box(elbow, 0, -.25, 0, .17, .13, .2, skin); return pivot;
-    });
-    const legs = [-1, 1].map((side) => {
-      const pivot = new THREE.Group(); pivot.position.set(side * .135, .51, 0); body.add(pivot);
-      box(pivot, 0, -.13, 0, .19, .27, .23, 0x27324a);
-      const knee = new THREE.Group(); knee.position.y = -.27; pivot.add(knee); knees.push(knee);
-      shins.push(box(knee, 0, -.09, 0, .18, .2, .22, 0x27324a));
-      feet.push(box(knee, 0, -.2, -.045, .22, .12, .33, 0xf2f2f2)); return pivot;
-    });
-    const cup = new THREE.Group(); cup.position.set(0, -.27, -.11); elbows[1].add(cup); cup.visible = false;
-    const documentFolder = new THREE.Group(); documentFolder.position.set(0, -.25, -.13); elbows[0].add(documentFolder); documentFolder.visible = false;
-    box(documentFolder, 0, 0, 0, .43, .035, .55, 0xebddba);
-    box(documentFolder, 0, .027, -.035, .35, .025, .43, 0xfffcf0);
-    for (let i = 0; i < 3; i++) box(documentFolder, 0, .044, -.14 + i * .09, .24, .008, .017, 0x8ba2ab, false);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(.49, .62, 4), new THREE.MeshBasicMaterial({ color: colorByStatus[member.status] || 0x9eafbd, transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2; ring.rotation.z = Math.PI / 4; ring.position.y = .08; group.add(ring);
-    const select = new THREE.Mesh(new THREE.RingGeometry(.67, .77, 4), new THREE.MeshBasicMaterial({ color: 0xffe49b, transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false }));
-    select.rotation.x = -Math.PI / 2; select.rotation.z = Math.PI / 4; select.position.y = .09; select.visible = false; group.add(select);
-    const alert = new THREE.Group(); alert.position.set(0, 2.04, 0); group.add(alert); alert.visible = false;
-    box(alert, 0, 0, 0, .27, .38, .12, 0xf49b89); box(alert, 0, .045, -.069, .055, .16, .02, 0x573d3c, false); box(alert, 0, -.1, -.069, .055, .045, .02, 0x573d3c, false);
-    group.traverse((o) => { if (o.isMesh) o.userData.memberId = String(member.id); });
+    const { group, body, head, phone, arms, elbows, legs, knees, shins, feet, cup, documentFolder, ring, select, alert } =
+      buildActorModel({ THREE, box, colorByStatus, parent: actorGroup }, member, seed);
     const label = document.createElement('button'); label.className = 'office-person-label';
     const name = document.createElement('strong'), detail = document.createElement('small'); label.append(name, detail); labels.append(label);
     const sleepLabel = document.createElement('span'); sleepLabel.className = 'office-sleep-label'; sleepLabel.textContent = 'zzz'; sleepLabel.hidden = true; sleepLabel.setAttribute('aria-hidden', 'true'); labels.append(sleepLabel); sleepLabels.set(String(member.id), sleepLabel);
@@ -714,7 +515,6 @@ function startOffice() {
     const leave = () => { if (hoveredId === String(member.id)) hoveredId = null; needsFrame = true; };
     label.addEventListener('pointerenter', enter); label.addEventListener('pointerleave', leave);
     label.addEventListener('focus', enter); label.addEventListener('blur', leave);
-    const phone = new THREE.Group(); head.add(phone); phone.position.set(.25, -.06, 0); box(phone, 0, 0, 0, .12, .3, .09, 0x203b48); box(phone, .065, .02, 0, .015, .19, .06, 0xa6dbcf); phone.visible = false;
     return { id: String(member.id), group, body, head, phone, arms, elbows, legs, knees, shins, feet, cup, document: documentFolder, ring, select, alert, label, name, detail, member, seed, room: null, route: [], target: new THREE.Vector3(), changedAt: elapsed, seated: 0 };
   }
 

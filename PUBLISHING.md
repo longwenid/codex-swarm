@@ -30,9 +30,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 node tests/office-layout.mjs
 ```
 
-These checks cover source completeness, release metadata, batch consistency, stage assignment, task-plan validation and office geometry. Symlink tests are skipped on systems that cannot create symlinks without extra privileges. Native delivery still needs evidence from actual execution. Check the README links and isolated screenshots when preparing the source handoff.
+These checks cover source completeness, release metadata, batch consistency, stage assignment, task-plan validation and office geometry. Symlink tests are skipped on systems that cannot create symlinks without extra privileges. Native delivery still needs evidence from actual execution. Check the README links and the screenshot when preparing the source handoff: the pixel office shows only stage names and member states.
 
-检查覆盖源码完整性、版本元数据、批次一致性、环节归属、任务计划校验和看板布局。无法免特权创建符号链接的系统会跳过符号链接测试。原生派发与接收以实际执行记录为准。准备交接时也检查 README 链接和隔离示意截图。
+检查覆盖源码完整性、版本元数据、批次一致性、环节归属、任务计划校验和看板布局。无法免特权创建符号链接的系统会跳过符号链接测试。原生派发与接收以实际执行记录为准。准备交接时也检查 README 链接和截图：像素公司只显示环节名与成员状态。
 
 ### Build archives / 生成压缩包
 
@@ -41,9 +41,9 @@ python3 tools/package_release.py
 python3 tools/package_release.py --source
 ```
 
-The first command creates `dist/swarm-factory-<version>.zip` with a SHA-256 checksum and per-file manifest. The second creates `dist/swarm-factory-<version>-github-source.zip` from the same release allowlist. `<version>` is the content of the `VERSION` file (currently 1.5.1). Keep previous release artifacts.
+The first command creates `dist/swarm-factory-<version>.zip` with a SHA-256 checksum and per-file manifest. The second creates `dist/swarm-factory-<version>-github-source.zip` from the same release allowlist. `<version>` is the content of the `VERSION` file (currently 1.5.2). Keep previous release artifacts.
 
-第一条命令生成 `dist/swarm-factory-<version>.zip`、SHA-256 校验值和逐文件清单。第二条命令按同一白名单生成 GitHub 源码交接包 `dist/swarm-factory-<version>-github-source.zip`。`<version>` 取自 `VERSION` 文件（当前为 1.5.1）。保留旧版本产物。
+第一条命令生成 `dist/swarm-factory-<version>.zip`、SHA-256 校验值和逐文件清单。第二条命令按同一白名单生成 GitHub 源码交接包 `dist/swarm-factory-<version>-github-source.zip`。`<version>` 取自 `VERSION` 文件（当前为 1.5.2）。保留旧版本产物。
 
 ### Prepare a Ferry release / 准备 Ferry 发布
 
@@ -81,6 +81,7 @@ node tests/hq-employment.cjs
 node tests/hq-grid.cjs
 node tests/hq-grid-exit.cjs
 node tests/hq-control-route.cjs
+node tests/hq-delta.cjs
 ```
 
 The test scripts open `/assets/board.html`, intercept `/api/state` and disable streaming. Stop the temporary server in its own terminal when the checks finish.
@@ -121,6 +122,6 @@ git tag -a v<version> -m "Swarm Factory <version>"
 git push origin v<version>
 ```
 
-Create a GitHub Release from `v<version>` titled **Swarm Factory v<version>**. Use the bilingual release notes for the description. GitHub source downloads represent the tagged commit. The local ZIP files above are separately packaged artifacts. [Release notes](docs/releases/v1.5.1.md)
+Create a GitHub Release from `v<version>` titled **Swarm Factory v<version>**. Use the bilingual release notes for the description. GitHub source downloads represent the tagged commit. The local ZIP files above are separately packaged artifacts. [Release notes](docs/releases/v1.5.2.md)
 
 基于 `v<version>` 创建 GitHub Release，标题使用 **Swarm Factory v<version>**，正文使用对应版本 `docs/releases/v<version>.md` 的双语发布说明。GitHub 的源码下载对应打标签的提交，本地 ZIP 由上述打包命令生成。[当前版本发布说明](docs/releases/v1.5.0.md)

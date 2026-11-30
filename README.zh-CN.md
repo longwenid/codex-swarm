@@ -6,7 +6,7 @@
 
 协作设计以 Gemini Swarm 为蓝本。规则只依赖几项能力（派发、等待、消息、干净上下文、共享文件），各宿主把自己的工具映射过来即可；完全没有这些能力时退回单会话模式。
 
-**当前版本 · 1.5.1 · 2026-11-30。** 降低接入成本：`swarm_events.py wrap` 与钩子示例自动上报进度，事件用量可标注 `provider` 或 `estimate`，`swarm_plan.py init` 生成计划骨架，批次与桥接参考改写为短列表。本版降耗效果尚未实测。[发布说明](docs/releases/v1.5.1.md) · [版本记录](CHANGELOG.md)
+**当前版本 · 1.5.3 · 2026-11-30。** 事件来源的看板直接读取 ZCode 会话记录的 token 用量，不再依赖手写的 `usage` 事件；房间标题改为常规字重。本版降耗效果尚未实测。[发布说明](docs/releases/v1.5.3.md) · [版本记录](CHANGELOG.md)
 
 ## 安装与使用
 
@@ -49,11 +49,9 @@ $swarm 打开看板。
 
 Swarm HQ 展示选定会话及其子 agent 的成员、活动、关系和共享消息板。像素公司首格是主控，每个工作环节各占一间房。成员离开后，工位可供后续成员复用。
 
-协作开始时启动或复用本机看板，服务就绪后打开一次。以下截图使用隔离的示意成员与消息，界面以中文为主。[看板指南](references/dashboard.md)
+协作开始时启动或复用本机看板，服务就绪后打开一次。截图取自一次真实协作，只显示环节名与成员状态，不含消息正文。界面以中文为主。[看板指南](references/dashboard.md)
 
-![Swarm HQ 环节房间示意](docs/images/factory-overview.jpg)
-
-![共享消息板与交付状态示意](docs/images/shared-board.jpg)
+![Swarm HQ 像素公司场景](docs/images/factory-overview.jpg)
 
 ### 手动启动看板
 

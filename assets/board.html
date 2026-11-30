@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="application-name" content="Swarm Factory">
-<meta name="application-version" content="1.5.1">
+<meta name="application-version" content="1.5.3">
 <title>Swarm HQ · 环节工作空间</title>
 <style>
 :root{--bg:#101115;--panel:#17181e;--card:#1d1f27;--line:#2c2e39;--text:#e9eaf2;--muted:#9498aa;--accent:#a49aff;--green:#6dd8ac;--red:#f5919d;--yellow:#e5c481;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;color:var(--text);background:var(--bg)}
@@ -28,7 +28,7 @@
 .shared-composer{margin-top:16px;padding:16px;border:1px solid #3b5056;border-radius:10px;background:#17262b}.shared-composer[hidden]{display:none}.shared-line{display:flex;align-items:center;justify-content:space-between;gap:12px}.shared-line strong{font-size:15px}.shared-line span{font-size:13px;color:#c5b985}.shared-line span[data-online=true]{color:#8ae2b5}.shared-composer textarea{display:block;resize:vertical;box-sizing:border-box;width:100%;min-height:70px;margin:12px 0;border:1px solid #3a4e57;border-radius:7px;background:#111d23;color:#d9e6e5;padding:10px;font:14px/1.6 system-ui}.shared-composer button{background:#a6dfc9;color:#142821;font-size:14px;font-weight:600;padding:9px 14px;border-radius:6px}.shared-composer p{font-size:13px;line-height:1.6;margin:9px 0 0;color:#aabdc2}.sr-shared{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.handoff-meta{margin-top:8px;font-size:13px;color:#a1cbc4;line-height:1.6}.handoff-link{color:#abdacb;text-decoration:underline;display:inline-block;margin:5px 14px 3px 0;font-size:14px}.shared-composer select{max-width:65%;font-size:13px}#boardPanel .feed{height:clamp(250px,calc(100vh - 575px),580px)}
 
 /* Workflow HQ: room navigation stays readable as stages grow. */
-.office-top>div:first-child{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.office-top .eyebrow{font-size:10px;color:#8ba59b;letter-spacing:1.6px}.office-top strong{font-size:19px}.office-top small{color:#a9beb7}.office-rooms{display:flex;gap:9px;padding:13px 16px;background:#142129;overflow-x:auto;border-bottom:1px solid #31433f;scrollbar-width:thin}.room-nav-item{flex:none;display:grid;grid-template-columns:25px auto;column-gap:8px;row-gap:5px;align-items:center;min-width:164px;text-align:left;padding:10px 14px;border:1px solid #3e504c;border-radius:8px;background:#1d2c30;border-top:2px solid var(--room-color)}.room-nav-item:hover,.room-nav-item[aria-pressed="true"]{background:#2c413f;border-color:var(--room-color)}.room-nav-number{grid-row:span 2;color:var(--room-color);font:12px ui-monospace,monospace}.room-nav-item strong{font-size:14px;font-weight:550;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.room-nav-item small{font-size:11px;color:#a4b9b1}.room-nav-empty{font-size:13px;padding:8px;color:#a4b9b1}.office-transfer{font-size:12px;color:#aad6c6}.side-stage-title{font-size:11px;font-weight:500;color:#96b1a5;margin:16px 10px 4px;letter-spacing:.5px}.side-stage-title:first-child{margin-top:0}.office-stage{height:clamp(410px,56vh,760px)}.sidebar{max-height:100vh;position:sticky;top:0}.side-members{overflow:auto;scrollbar-width:thin;min-height:0}.side-footer{flex-shrink:0}.office-hint{max-width:calc(100% - 30px);font-size:12px}.office-mode .office-detail{margin-top:12px}.office-detail-empty{padding:6px}
+.office-top>div:first-child{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.office-top .eyebrow{font-size:10px;color:#8ba59b;letter-spacing:1.6px}.office-top strong{font-size:19px}.office-top small{color:#a9beb7}.office-rooms{display:flex;gap:9px;padding:13px 16px;background:#142129;overflow-x:auto;border-bottom:1px solid #31433f;scrollbar-width:thin}.room-nav-item{flex:none;display:grid;grid-template-columns:25px auto;column-gap:8px;row-gap:5px;align-items:center;min-width:164px;text-align:left;padding:10px 14px;border:1px solid #3e504c;border-radius:8px;background:#1d2c30;border-top:2px solid var(--room-color)}.room-nav-item:hover,.room-nav-item[aria-pressed="true"]{background:#2c413f;border-color:var(--room-color)}.room-nav-number{grid-row:span 2;color:var(--room-color);font:12px ui-monospace,monospace}.room-nav-item strong{font-size:14px;font-weight:400;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.room-nav-item small{font-size:11px;color:#a4b9b1}.room-nav-empty{font-size:13px;padding:8px;color:#a4b9b1}.office-transfer{font-size:12px;color:#aad6c6}.side-stage-title{font-size:11px;font-weight:500;color:#96b1a5;margin:16px 10px 4px;letter-spacing:.5px}.side-stage-title:first-child{margin-top:0}.office-stage{height:clamp(410px,56vh,760px)}.sidebar{max-height:100vh;position:sticky;top:0}.side-members{overflow:auto;scrollbar-width:thin;min-height:0}.side-footer{flex-shrink:0}.office-hint{max-width:calc(100% - 30px);font-size:12px}.office-mode .office-detail{margin-top:12px}.office-detail-empty{padding:6px}
 @media(max-width:1050px){.office-top .eyebrow{display:none}.office-top small{display:inline}.office-top{gap:10px}.office-stage{height:490px}}
 @media(max-width:700px){.sidebar{position:static;max-height:none}.side-members{max-height:120px}.side-stage-title{display:none}.office-rooms{padding:10px;gap:7px}.room-nav-item{min-width:146px;padding:9px 11px}.office-top>div:first-child{width:100%;justify-content:space-between}.office-top small{font-size:11px}.office-controls{width:100%}.office-controls button{flex:1;padding:7px 6px;font-size:12px}.office-transfer{width:100%;order:3}.office-bottom{font-size:12px}.office-mode .office-stage{height:440px}.office-hint{font-size:11px;padding:5px 8px}}
 
@@ -100,7 +100,7 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
     <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>Swarm <span class="pill">HQ</span></div>
     <div class="side-heading"><span class="eyebrow">协作成员</span><span class="pill" id="sideCount">—</span></div>
     <nav class="side-members" id="sideMembers" aria-label="按成员筛选"><p class="side-empty">正在读取真实会话…</p></nav>
-    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.5.1</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
+    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.5.3</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
   </aside>
   <main class="main">
     <header class="topline"><div><h1 id="title">协作看板</h1><p class="subtitle" id="subtitle">正在连接本地会话记录</p></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
@@ -136,7 +136,7 @@ const $ = id => document.getElementById(id);
 const roles = {coordinator:'协调者',worker:'执行者',verifier:'独立复核'};
 const statuses = {working:'工作中',waiting:'等待中',completed:'已完成',stopped:'已停止',error:'异常'};
 const kinds = {assignment:'任务分配',message:'成员消息',tool:'工具活动',result:'执行结果',status:'状态变化',submission:'文件交接'};
-let state = null, posts = [], memberMap = new Map(), tab = 'office', filterMember = '', query = '', filterKind = '';
+let state = null, stateRevision = null, posts = [], memberMap = new Map(), tab = 'office', filterMember = '', query = '', filterKind = '';
 let following = true, cacheMode = false, selectedNode = '', replayIndex = null, connected = false, fetching = false, hadData = false;
 const employed = member => !!member.isRoot || member.employment !== 'dismissed';
 const employmentStatus = member => employed(member) ? (statuses[member.status] || '状态未知') : '已解雇';
@@ -158,7 +158,7 @@ function visiblePosts() { return posts.filter(p => matchesMember(p) && (!filterK
 function applyState(data) {
   if (!data || !Array.isArray(data.members) || !Array.isArray(data.posts)) throw new Error('会话数据格式不完整');
   const oldLength = posts.length;
-  state = data; hadData = true; memberMap = new Map(data.members.map(m => [m.id,m]));
+  state = data; stateRevision = Number.isInteger(data.revision) ? data.revision : null; hadData = true; memberMap = new Map(data.members.map(m => [m.id,m]));
   posts = data.posts.map((p,index) => ({...p,_order:index})).sort((a,b) => { const aTime = Date.parse(a.at), bTime = Date.parse(b.at); return Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime ? aTime - bTime : a._order - b._order; });
   if (filterMember && !memberMap.has(filterMember)) filterMember = '';
   if (replayIndex !== null) replayIndex = Math.min(replayIndex,posts.length);
@@ -185,7 +185,7 @@ function renderMetrics() {
   $('tokenLabel').textContent = (cacheMode ? '输入缓存占比' : 'Token 总量') + (t.usageEstimated ? '（估算或缺项）' : '');
   $('metricTokens').textContent = cacheMode ? input !== null && cached !== null && input > 0 ? (cached / input * 100).toFixed(1) + '%' : '—' : compact(t.totalTokens);
   $('tokenNote').textContent = cacheMode ? '缓存 ' + compact(t.cachedInputTokens) + ' / 输入 ' + compact(t.inputTokens) : '输入 ' + compact(t.inputTokens) + ' · 输出 ' + compact(t.outputTokens);
-  $('metricTokens').title = cacheMode ? '已缓存输入占全部输入的比例' : '输入 + 输出：' + format(t.totalTokens) + ' token；缓存包含在输入中';
+  $('metricTokens').title = (cacheMode ? '已缓存输入占全部输入的比例' : '输入 + 输出：' + format(t.totalTokens) + ' token；缓存包含在输入中') + (state.usageSource === 'zcode' ? '；用量来自 ZCode 本地记录' : '');
 }
 function renderSidebar() {
   const nav = $('sideMembers'); nav.replaceChildren();
@@ -336,6 +336,19 @@ $('sharedComposer').addEventListener('submit',async event=>{
 });
 $('sharedText').addEventListener('input',()=>{pendingClientId=null;});
 
+function applyDelta(delta) {
+  // Deltas only apply on top of the exact revision they were computed from; otherwise resync from the full snapshot.
+  if (!state || stateRevision === null || !delta || delta.base !== stateRevision) { fetchState(); return; }
+  const next = {...state, ...delta.set};
+  (delta.unset || []).forEach(key => { delete next[key]; });
+  const byId = new Map(state.members.map(m => [m.id,m]));
+  delta.members.upsert.forEach(m => byId.set(m.id,m));
+  next.members = delta.members.order.map(id => byId.get(id)).filter(Boolean);
+  next.posts = delta.posts.full ? delta.posts.full : state.posts.slice(delta.posts.drop).concat(delta.posts.add);
+  if (delta.edges) next.edges = delta.edges;
+  next.revision = delta.revision;
+  applyState(next);
+}
 async function fetchState() {
   if (fetching) return; fetching = true;
   const controller = new AbortController(), timeout = setTimeout(() => controller.abort(),8000);
@@ -347,6 +360,7 @@ renderCurrent(); fetchState();
 if (typeof EventSource !== 'undefined') {
   const stream = new EventSource('/api/events');
   stream.onopen = () => { connected = true; setConnection('live','实时连接'); };
+  stream.addEventListener('delta',event => { try { applyDelta(JSON.parse(event.data)); connected = true; setConnection('live','实时连接'); } catch (_) { connected = false; setConnection('error','数据读取异常 · 正在重试'); fetchState(); } });
   stream.addEventListener('state',event => { try { applyState(JSON.parse(event.data)); connected = true; setConnection('live','实时连接'); } catch (_) { connected = false; setConnection('error','数据读取异常 · 正在重试'); } });
   stream.onerror = () => { connected = false; setConnection('reconnecting','正在重连 · 每 5 秒轮询'); };
 } else setConnection('reconnecting','轮询更新 · 当前浏览器不支持实时连接');

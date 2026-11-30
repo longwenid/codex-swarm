@@ -14,12 +14,15 @@ Swarm HQ 读取当前会话及其子 agent 的进度，展示像素公司、成�
 python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
 # 非 Codex 宿主：用事件流作为进度来源
 python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --port 0
+# 事件来源下读取 ZCode 会话记录的用量：会话内启动会自动绑定，其余情况显式指定
+python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --zcode-session <ZCode会话ID> --port 0
 ```
 
 服务返回 `url`、`threadId`、`since` 和 `readOnly`。共享板启用时 `readOnly` 为 `false`，原生运行记录始终只读。
 
 - **聊天。** 默认按工作目录选择最近活动的主聊天。目录中有多个聊天时，核对返回的 `threadId`，需要时用 `--thread-id <真实会话ID>` 指定。从当前聊天取得真实 ID，只读取相关聊天。
 - **时间范围。** 默认从主聊天最近一次任务开始。用 `--since <ISO时间>` 指定下界。
+- **用量来源（事件来源）。** 在 ZCode 会话内启动时自动绑定当前会话，其他情况用 `--zcode-session <ZCode会话ID>` 指定；该会话必须属于本工作区。未绑定时只显示 `usage` 事件，`--usage events` 可关闭读取。用量库暂时读不到时保留绑定并重试，恢复后自动显示。
 
 确认返回 URL 下的 `/api/state` 正常后，用宿主的浏览器打开能力打开一次（如 Codex 的 `open_in_codex`），并交付本机链接。缺少该能力时直接交付链接。新服务用 `--port 0` 选择空闲端口。
 
@@ -33,7 +36,7 @@ python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <�
 - **成员状态。** 成员来自真实会话及父子关系。工作、等待、完成和中止等状态来自生命周期记录。完成表示当前轮结束，后续派发可以再次进入工作态。
 - **消息。** 展示可见的 assistant 消息与工具动作摘要。加密的跨 agent 正文显示为“正文未向本地看板开放”。
 - **关系和回放。** 连线来自真实派发、消息目标及会话父子关系。回放按已记录的事件展示关系。
-- **用量。** token 按响应生成时间归入窗口，沿完整父链发现成员并按响应 ID 去重。缓存输入包含在输入内。只有累计快照的成员使用估算值，缺项会在看板提示。
+- **用量。** token 按响应生成时间归入窗口，沿完整父链发现成员并按响应 ID 去重。缓存输入包含在输入内。只有累计快照的成员使用估算值，缺项会在看板提示。事件来源绑定 ZCode 会话后，用量取自 ZCode 本地记录的每次成功模型请求，失败和取消的请求不计：子会话按标题里的任务 ID 对应成员，归属以计划里的 `owner` 为准，协调者自己派生、未对应到成员的子会话计入主控并在 `warnings` 中说明；绑定成员的记录覆盖事件里的估算值。
 - **共享板。** 原生记录只读。共享板支持发布消息、保存交接文件和请求提及唤醒。HTTP 接口限于同源共享板提交和受限交接文件读取。审批与停止通过宿主的原生工具处理。
 
 ## 验证

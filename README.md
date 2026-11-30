@@ -6,7 +6,7 @@ A host-agnostic skill for coordinating subagents on work that benefits from clea
 
 Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.5.1 · 2026-11-30.** Easier host onboarding: `swarm_events.py wrap` and hook examples report progress automatically, event usage can be marked `provider` or `estimate`, `swarm_plan.py init` writes a plan skeleton, and the batch and bridge references are rewritten as short lists. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.5.1.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.5.3 · 2026-11-30.** On the event source the board now reads the token usage ZCode recorded for the session instead of waiting for hand-written `usage` events, and room titles are no longer bold. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.5.3.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
@@ -49,11 +49,9 @@ The detailed workflow covers teammate reuse, event waits, safe handoffs and usag
 
 Swarm HQ shows activity, members, relationships and the shared message board for a selected session and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
 
-The dashboard starts or reuses a local service when collaboration begins and opens once the service is ready. The screenshots show the primarily Chinese interface using isolated sample members and messages. [Dashboard guide](references/dashboard.md)
+The dashboard starts or reuses a local service when collaboration begins and opens once the service is ready. The screenshot comes from a real collaboration and shows only stage names and member states, no message text. The interface is primarily Chinese. [Dashboard guide](references/dashboard.md)
 
-![Illustrative Swarm HQ stage rooms](docs/images/factory-overview.jpg)
-
-![Illustrative shared board and delivery states](docs/images/shared-board.jpg)
+![Swarm HQ pixel office scene](docs/images/factory-overview.jpg)
 
 ### Start the dashboard manually
 
