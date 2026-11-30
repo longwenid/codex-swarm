@@ -146,6 +146,32 @@ python3 <skill-dir>/scripts/swarm_batch.py usage --log /explicit/native.jsonl --
 
 若必须传递旧主会话独有的决定或跨批依赖，由原责任人在已有交付轮次写入简报；`prepare --handoff --brief <workspace-relative-source>` 可引用已声明的需求文件。`handoff.json` 证明新批输入已冻结，旧树是否闭合由宿主核实。计量包含真实发生的全部交接响应和新主会话的准备响应。
 
+### 固定批次断点
+
+主会话直派的固定批次可在冻结输入后使用 `checkpoint`。记录保存在同一个 `run-dir` 的 `checkpoints/` 下。每条记录绑定冻结指纹、稳定任务 ID、尝试次数和真实直接父节点。主会话应从首轮派发开始为同一交付范围沿用同一任务 ID，并在派发简报中标明任务 ID 和尝试次数，便于按原生事实追查。
+
+```text
+python3 <skill-dir>/scripts/swarm_batch.py checkpoint --workspace <project> --run-dir work/<batch> --task-id write-story --attempt 1 --parent-id <root-id> --state intent
+python3 <skill-dir>/scripts/swarm_batch.py checkpoint --workspace <project> --run-dir work/<batch> --task-id write-story --attempt 1 --parent-id <root-id> --state dispatched --agent-id <native-agent-id>
+python3 <skill-dir>/scripts/swarm_batch.py checkpoint --workspace <project> --run-dir work/<batch> --task-id write-story --attempt 1 --parent-id <root-id> --state settled --evidence candidates/story.md
+python3 <skill-dir>/scripts/swarm_batch.py status --workspace <project> --run-dir work/<batch> --brief
+```
+
+每个任务从尝试 1 开始。只有当前调用首次写入 `intent` 并返回 `may_dispatch: true`，才立即使用 Codex 原生工具派发。重复写入相同意图仅确认已有记录。派发成功后用 `dispatched` 写入工具返回的真实 agent ID。原父节点核对实际交付后用 `settled` 绑定批次内证据文件的散列。复核任务在 `intent` 中加 `--binding-id`，使用 `review-input` 生成的当前版本绑定。
+
+`status --brief` 只读已登记任务和封存状态，返回证据路径和续跑建议。宿主负责核实原生状态。已开工的旧批次如果缺少断点，仍从原生产物、回报和交接记录核对。已登记断点的批次走状态检查接续。
+
+| 显示的下一步 | 处理方式 |
+| --- | --- |
+| `verify_native` | 只有派发意图。原父节点确认派发成功时补登 `dispatched`，沿用真实 agent ID。确认从未派发，或旧执行已结束且未交付时，写明原生核对证据，用 `cleared --evidence <文件路径>` 结清当次尝试。仍无法确认时保留待核对。 |
+| `check_native` | 已知真实 agent ID，先核对该成员状态和产物。正在工作时沿用原等待路径。 |
+| `reuse` / `verify_evidence` | 前者表示已结算证据仍匹配。后者需要核对缺失或变化的证据。业务签核沿用独立复核与封存规则。 |
+| `review_current` | 已结算复核版本过期。按当前材料重新生成绑定，使用下一次尝试登记复验。 |
+| `next_attempt` | 上次尝试已核对并结清。按既有写入所有权规则登记下一次尝试。 |
+| `seal_receipt` | 已验证封存完整，交付回执待补。用摘要列出的批准文件重跑 `seal --receipt`。 |
+
+原生派发和回执落盘是两步。两步之间中断时，保留原任务和尝试编号，走 `verify_native`。更换主会话仍须按既有冷接续流程核实原执行者停写与唯一接续权。冻结 spec 或源文件变化时创建新批次。
+
 ### 独立复核与封存
 
 `check` 只返回 `mechanical: pass` 和当前 `binding`（spec、源文件和产物的散列），绝不代表语义通过。独立复核者须自己完整审查真实材料，写完整报告及批准文件，复制本次准确 binding，例如：

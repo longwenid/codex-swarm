@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 module_spec = importlib.util.spec_from_file_location('swarm_batch', PROJECT / 'scripts/swarm_batch.py')
@@ -35,6 +36,121 @@ class BatchTests(unittest.TestCase):
 
     def save_spec(self):
         (self.run / 'spec.json').write_bytes(batch.encoded(self.spec))
+
+    def batch_cli(self, command, *args, run_dir='work/batch', exit_code=0):
+        result = subprocess.run(
+            [sys.executable, str(PROJECT / 'scripts/swarm_batch.py'), command,
+             '--workspace', str(self.root), '--run-dir', run_dir, *args],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, exit_code, result.stderr or result.stdout)
+        return json.loads(result.stdout)
+
+    def test_native_dispatch_without_persisted_receipt_stays_ambiguous_on_resume(self):
+        self.artifact.unlink()
+        intent = ['--task-id', 'write-story', '--attempt', '1', '--parent-id', 'root-native']
+        native_dispatches = []
+
+        def dispatch_if_granted(result):
+            if result['may_dispatch']:
+                native_dispatches.append('author-native')
+
+        dispatch_if_granted(self.batch_cli('checkpoint', *intent, '--state', 'intent'))
+        self.assertEqual(native_dispatches, ['author-native'])
+        # Simulate interruption after the native call returned but before persisting its ID.
+        status = self.batch_cli('status', '--brief')
+        self.assertEqual(status['tasks'][0]['next_action'], 'verify_native')
+        self.assertNotIn('agent_id', status['tasks'][0])
+        replay = self.batch_cli('checkpoint', *intent, '--state', 'intent')
+        self.assertTrue(replay['idempotent'])
+        dispatch_if_granted(replay)
+        self.assertEqual(native_dispatches, ['author-native'])
+
+        error = self.batch_cli('checkpoint', '--task-id', 'write-story', '--attempt', '2',
+                               '--parent-id', 'root-native', '--state', 'intent', exit_code=2)
+        self.assertIn('reconciled', error['error'])
+        error = self.batch_cli('prepare', '--spec', 'work/batch/spec.json', '--dispatch', exit_code=2)
+        self.assertIn('status --brief', error['error'])
+        self.batch_cli('checkpoint', '--task-id', 'write-story', '--attempt', '1',
+                       '--parent-id', 'other-native', '--state', 'dispatched',
+                       '--agent-id', native_dispatches[0], exit_code=2)
+        self.batch_cli('checkpoint', *intent, '--state', 'dispatched', '--agent-id', native_dispatches[0])
+        task = self.batch_cli('status', '--brief')['tasks'][0]
+        self.assertEqual((task['next_action'], task['agent_id']), ('check_native', 'author-native'))
+        self.assertEqual(native_dispatches, ['author-native'])
+
+    def test_settled_checkpoint_is_reused_only_with_matching_evidence(self):
+        checkpoint = ['--task-id', 'write-story', '--attempt', '1', '--parent-id', 'root-native']
+        self.assertTrue(self.batch_cli('checkpoint', *checkpoint, '--state', 'intent')['may_dispatch'])
+        self.batch_cli('checkpoint', *checkpoint, '--state', 'dispatched', '--agent-id', 'author-native')
+        settled = ['--state', 'settled', '--evidence', 'candidates/story.md']
+        self.batch_cli('checkpoint', *checkpoint, *settled)
+        self.assertTrue(self.batch_cli('checkpoint', *checkpoint, *settled)['idempotent'])
+        before = {p.relative_to(self.run): p.read_bytes() for p in self.run.rglob('*') if p.is_file()}
+        status = self.batch_cli('status', '--brief')
+        task = status['tasks'][0]
+        self.assertEqual((task['state'], task['next_action']), ('settled', 'reuse'))
+        self.assertEqual(task['evidence']['path'], 'candidates/story.md')
+        self.assertEqual(before, {p.relative_to(self.run): p.read_bytes() for p in self.run.rglob('*') if p.is_file()})
+        self.assertNotIn('A **clear** sentence', json.dumps(status))
+        self.artifact.write_text('Changed deliverable.')
+        self.assertEqual(self.batch_cli('status', '--brief')['tasks'][0]['next_action'], 'verify_evidence')
+
+    def test_review_checkpoint_requires_current_binding_after_candidate_changes(self):
+        old_binding = self.helper.review_input()['binding_id']
+        self.approve()
+        review = ['--task-id', 'review-story', '--parent-id', 'root-native']
+        self.batch_cli('checkpoint', *review, '--attempt', '1', '--state', 'intent',
+                       '--binding-id', old_binding)
+        self.batch_cli('checkpoint', *review, '--attempt', '1', '--state', 'dispatched',
+                       '--agent-id', 'review-native')
+        self.batch_cli('checkpoint', *review, '--attempt', '1', '--state', 'settled',
+                       '--evidence', 'approvals/review.json')
+        self.assertEqual(self.batch_cli('status', '--brief')['tasks'][0]['next_action'], 'reuse')
+        self.artifact.write_text('Revised story.')
+        task = self.batch_cli('status', '--brief')['tasks'][0]
+        self.assertEqual((task['binding_id'], task['next_action']), (old_binding, 'review_current'))
+        self.batch_cli('seal', '--approval', 'approvals/review.json', '--receipt', exit_code=2)
+        self.batch_cli('checkpoint', *review, '--attempt', '2', '--state', 'intent',
+                       '--binding-id', old_binding, exit_code=2)
+        new_binding = self.helper.review_input()['binding_id']
+        result = self.batch_cli('checkpoint', *review, '--attempt', '2', '--state', 'intent',
+                                '--binding-id', new_binding)
+        self.assertTrue(result['may_dispatch'])
+        self.assertEqual(result['record']['binding_id'], new_binding)
+        self.assertEqual(len(list((self.run / 'checkpoints').glob('*.settled.json'))), 1)
+
+    def test_status_recovers_seal_when_closeout_write_was_interrupted(self):
+        self.approve()
+        approvals = ['approvals/review.json']
+        with patch.object(batch, 'write_identical_or_new', side_effect=OSError('interrupted closeout')):
+            with self.assertRaises(OSError):
+                self.helper.seal(approvals, receipt=True)
+        manifest = (self.run / 'sealed/manifest.json').read_bytes()
+        pending = self.batch_cli('status', '--brief')
+        self.assertEqual((pending['status'], pending['next_action'], pending['approvals']),
+                         ('receipt_pending', 'seal_receipt', approvals))
+        self.assertFalse((self.run / 'closeout.json').exists())
+        self.batch_cli('checkpoint', '--task-id', 'new-task', '--attempt', '1',
+                       '--parent-id', 'root-native', '--state', 'intent', exit_code=2)
+        recovered = self.batch_cli('seal', '--approval', approvals[0], '--receipt')
+        self.assertTrue(recovered['idempotent'])
+        self.assertEqual((self.run / 'sealed/manifest.json').read_bytes(), manifest)
+        self.assertEqual(self.batch_cli('status', '--brief')['status'], 'sealed')
+
+    def test_verified_clear_allows_next_attempt_and_status_does_not_initialize_missing_batch(self):
+        self.assertEqual(self.batch_cli('status', '--brief', run_dir='work/unprepared')['status'], 'unprepared')
+        self.assertFalse((self.root / 'work/unprepared').exists())
+        checkpoint = ['--task-id', 'write-story', '--parent-id', 'root-native']
+        self.batch_cli('checkpoint', *checkpoint, '--attempt', '1', '--state', 'intent')
+        (self.run / 'native-check.txt').write_text('Original parent confirmed the dispatch never issued.')
+        self.batch_cli('checkpoint', *checkpoint, '--attempt', '1', '--state', 'cleared',
+                       '--evidence', 'native-check.txt')
+        self.assertEqual(self.batch_cli('status', '--brief')['tasks'][0]['next_action'], 'next_attempt')
+        self.assertTrue(self.batch_cli('checkpoint', *checkpoint, '--attempt', '2',
+                                      '--state', 'intent')['may_dispatch'])
+        (self.root / 'inputs/source.md').write_text('Changed frozen input.')
+        self.assertIn('protected source changed', self.batch_cli('status', '--brief', exit_code=2)['error'])
+        self.batch_cli('checkpoint', *checkpoint, '--attempt', '2', '--state', 'intent', exit_code=2)
 
     def test_review_input_preserves_every_byte_and_refreshes_changed_candidate(self):
         folder = self.root / 'other'

@@ -50,6 +50,8 @@ metadata:
 
 按需使用 `scripts/swarm_batch.py`。新批任务已完整落盘时，可用 `prepare --dispatch` 冻结输入并取得分工。旧主会话独有的决定或依赖可随原交付用 `prepare --handoff --brief` 留档。派发包列明脚本、工作区、`run-dir` 和当前阶段命令。
 
+启用固定批次断点时，主会话直派前用 `checkpoint` 登记任务 ID、尝试次数和真实父节点。仅本次新写的 `intent` 返回 `may_dispatch: true` 时，才立即调用原生派发。成功后登记真实 agent ID，核对交付后登记证据。恢复时先读 `status --brief`。孤立的 `intent` 交原父节点核对实际派发，确认状态后再行动。[固定批次断点](references/shared-board.md#固定批次断点)
+
 独立复核者用 `review-input` 取得当前版本的材料和 `binding_id`，补齐截断内容并单独读取所需原件。亲写报告并逐项确认通过后，用 `approve` 记录签核。全部签核齐备后用 `seal --receipt` 取得交付回执。已有手写签核流程可继续使用。[固定批次脚本](references/shared-board.md#固定批次脚本)
 
 ### 统计用量
