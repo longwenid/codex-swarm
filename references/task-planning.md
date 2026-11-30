@@ -60,6 +60,14 @@
 
 字段：`role` 为 `executor`（默认）或 `reviewer`；`writes` 为可写路径，复核者不写产物；`brief` 为看板显示的公开简报（≤500 字）；`acceptance` 必填。
 
+## 任务包与简报
+
+背景只写一次，每个成员只读自己需要的部分，不在每份简报里复述。
+
+- **任务包** `work/swarm/packet.md`（路径可在 `plan.json` 的 `packet` 字段改）：开头是「共同背景」（目标、约束、术语、已定约定），之后每个任务一节，标题为任务 ID，写该任务的详细要求和材料指针。
+- **简报**由 `swarm_plan.py brief plan.json --task <id>` 生成，约 6–8 行：任务、任务包路径与要读的节、必读、可写、前置、验收、报告路径与五行回报格式。直接把输出作为派发消息。
+- **读取范围**：执行者读共同背景与自己那一节；复核者再加被审任务的产物与报告；主会话只读回报五行和证据路径。版本未变的已读材料不重读。
+
 ## 派发前闸门
 
 `python <skill-dir>/scripts/swarm_plan.py check <plan.json>` 拒绝以下情况：
@@ -76,6 +84,8 @@
 通过后用 `members --thread-id <真实主聊天ID>` 生成 `membersFile` 内容，合并写入 `sharedBoard.membersFile`。脚本只读输出，不派发、不改文件。成员的真实路径在派发后以实际路径替换 `/root/<owner>` 占位。
 
 ## 执行中重排
+
+派发后用 `python <skill-dir>/scripts/swarm_plan.py verify <plan.json> --state http://127.0.0.1:<port>` 对账（自动读取 `/api/state?brief=1`）：发现计划外的成员、环节不一致或已解雇的责任人。尚未派发的责任人只作提示，不算错误。
 
 - 新证据改变范围、依赖或责任人时，更新 `plan.json` 并重新过闸门，再改派发。
 - 返修交原责任人，复验交原独立复核者；不为返修另开环节。

@@ -6,6 +6,8 @@ starts agents, touches the board or rewrites dashboard-members.json by itself.
 
     python swarm_plan.py check plan.json            # validate, print waves
     python swarm_plan.py members plan.json --thread-id <id>   # validate, print membersFile JSON
+    python swarm_plan.py brief plan.json --task <id>          # compact dispatch brief for one task
+    python swarm_plan.py verify plan.json --state <board-url|state.json>   # compare plan with real members
 """
 import argparse
 import json
@@ -174,6 +176,63 @@ def members_file(plan, thread_id):
     return {'threadId': thread_id, 'stages': stages, 'members': members}
 
 
+def brief_text(plan, task_id):
+    """Compact dispatch brief: shared background stays in the packet file, referenced by path."""
+    tasks = {t['id']: t for t in plan['tasks']}
+    task = tasks[task_id]
+    packet = plan.get('packet', 'work/swarm/packet.md')
+    report = task.get('report', f'work/swarm/reports/{task_id}.md')
+    lines = [f"任务 {task_id}（{task.get('role', 'executor')}）：{task['brief']}",
+             f'任务包：{packet}（先读其中「共同背景」与「{task_id}」节，不要通读其他节）']
+    if task.get('reads'):
+        lines.append('必读：' + '；'.join(task['reads']))
+    if task.get('writes'):
+        lines.append('可写：' + '；'.join(task['writes']) + '（其他路径只读）')
+    if task.get('reviews'):
+        lines.append('复核对象：' + '、'.join(task['reviews']) + '（须独立于它们的实现与整合）')
+    if task.get('depends_on'):
+        lines.append('前置：' + '、'.join(task['depends_on']) + ' 已完成后才开始')
+    lines.append('验收：' + '；'.join(task['acceptance']))
+    lines.append(f'回报：完整报告写入 {report}；回信约五行：状态、产物、实测范围、证据、阻断。')
+    return '\n'.join(lines)
+
+
+def verify(plan, state):
+    """Compare the plan with real members from /api/state; read-only."""
+    members = [m for m in state.get('members', []) if not m.get('isRoot')]
+
+    def find(owner):
+        key = owner.rstrip('/').split('/')[-1]
+        for m in members:
+            names = {str(m.get('name') or ''), str(m.get('nickname') or ''), str(m.get('id') or '')}
+            if key in names or str(m.get('path') or '').rstrip('/').endswith('/' + key):
+                return m
+        return None
+    problems, notes, matched = [], [], set()
+    for task in plan['tasks']:
+        member = find(task['owner'])
+        if member is None:
+            notes.append(f"task {task['id']}: owner {task['owner']} has no real member yet (not dispatched)")
+            continue
+        matched.add(member['id'])
+        if member.get('employment') == 'dismissed':
+            problems.append(f"task {task['id']}: owner {task['owner']} is dismissed")
+        if member.get('stageId') != task['stage']:
+            problems.append(f"task {task['id']}: member is in stage {member.get('stageId')!r}, plan says {task['stage']!r}")
+    for member in members:
+        if member['id'] not in matched and member.get('employment') != 'dismissed':
+            problems.append(f"member {member.get('name') or member['id']} is not in the plan")
+    return problems, notes
+
+
+def load_state(source):
+    if source.startswith(('http://', 'https://')):
+        from urllib.request import urlopen
+        with urlopen(source.rstrip('/') + '/api/state?brief=1', timeout=5) as handle:  # nosec - local board only
+            return json.load(handle)
+    return load(source)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -182,6 +241,12 @@ def main(argv=None):
     out = sub.add_parser('members')
     out.add_argument('plan')
     out.add_argument('--thread-id', required=True)
+    brief = sub.add_parser('brief')
+    brief.add_argument('plan')
+    brief.add_argument('--task', required=True)
+    ver = sub.add_parser('verify')
+    ver.add_argument('plan')
+    ver.add_argument('--state', required=True, help='board URL (uses /api/state?brief=1) or a saved state JSON file')
     args = parser.parse_args(argv)
     plan = load(args.plan)
     errors, warnings, layers = validate(plan)
@@ -189,6 +254,17 @@ def main(argv=None):
         print(json.dumps({'ok': False, 'errors': errors, 'warnings': warnings}, ensure_ascii=False, indent=2))
         return 1
     result = {'ok': True, 'warnings': warnings, 'waves': layers}
+    if args.command == 'brief':
+        ids = {t['id'] for t in plan['tasks']}
+        if args.task not in ids:
+            print(json.dumps({'ok': False, 'errors': [f'unknown task {args.task}']}, ensure_ascii=False))
+            return 1
+        print(brief_text(plan, args.task))
+        return 0
+    if args.command == 'verify':
+        problems, notes = verify(plan, load_state(args.state))
+        print(json.dumps({'ok': not problems, 'problems': problems, 'notes': notes}, ensure_ascii=False, indent=2))
+        return 0 if not problems else 1
     if args.command == 'members':
         result['membersFile'] = members_file(plan, args.thread_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))

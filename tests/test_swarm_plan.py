@@ -48,5 +48,52 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(any('not declared' in e for e in plan.validate(p)[0]))
 
 
+class BriefVerifyTests(unittest.TestCase):
+    def test_brief_is_compact_and_references_packet(self):
+        text = plan.brief_text(good(), 'a')
+        self.assertIn('work/swarm/packet.md', text)
+        self.assertIn('src/api', text)
+        self.assertIn('work/swarm/reports/a.md', text)
+        self.assertLess(len(text), 600)
+
+    def test_verify_flags_stage_mismatch_unplanned_and_dismissed(self):
+        state = {'members': [
+            {'id': 'r', 'isRoot': True},
+            {'id': 'u1', 'name': 'alice', 'path': '/root/alice', 'stageId': 'design', 'employment': 'employed'},
+            {'id': 'u2', 'name': 'zed', 'path': '/root/zed', 'stageId': 'build', 'employment': 'employed'},
+            {'id': 'u3', 'name': 'bob', 'path': '/root/bob', 'stageId': 'build', 'employment': 'dismissed'},
+        ]}
+        problems, notes = plan.verify(good(), state)
+        text = '\n'.join(problems)
+        self.assertIn('stage', text)
+        self.assertIn('zed is not in the plan', text)
+        self.assertIn('dismissed', text)
+        self.assertTrue(any('architect' in n for n in notes))
+
+    def test_verify_ok_when_plan_matches(self):
+        state = {'members': [{'id': 'r', 'isRoot': True}] + [
+            {'id': k, 'name': k, 'path': '/root/' + k, 'stageId': s, 'employment': 'employed'}
+            for k, s in (('architect', 'design'), ('alice', 'build'), ('bob', 'build'), ('rita', 'verify'))]}
+        self.assertEqual(plan.verify(good(), state), ([], []))
+
+
+class BoardBriefTests(unittest.TestCase):
+    def test_brief_state_drops_posts_and_edges(self):
+        import importlib.util, threading
+        spec = importlib.util.spec_from_file_location('swarm_board', Path(__file__).resolve().parents[1] / 'scripts/swarm_board.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        board = module.Board.__new__(module.Board)
+        board.condition = threading.Condition()
+        board.state = {'version': 1, 'runId': 'x', 'members': [{'id': 'a', 'name': 'n', 'status': 'working', 'inputTokens': 9}],
+                       'posts': [{'id': 'p'}] * 50, 'edges': [{'a': 1}] * 50, 'stages': [], 'totals': {'members': 1},
+                       'sharedBoard': {'enabled': True, 'pending': 0, 'membersFile': 'f', 'bridge': {'status': 'offline'}}}
+        brief = board.brief_state()
+        self.assertNotIn('posts', brief)
+        self.assertNotIn('edges', brief)
+        self.assertNotIn('inputTokens', brief['members'][0])
+        self.assertEqual(brief['sharedBoard']['bridge'], 'offline')
+
+
 if __name__ == '__main__':
     unittest.main()

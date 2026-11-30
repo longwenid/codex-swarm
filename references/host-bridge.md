@@ -20,7 +20,7 @@ store('swarm_bridge_config', {
 
 队列助手每次启动子进程时都从真实队列排除仍有效的原子认领，忽略已 dispatched/received 的目标；认领到期或释放后可重新兜底。旧 post/human 在首次发现待处理批次后最多合并等待 6 秒，期间持续更新心跳并重读真实队列；原生派发/接收已完成的目标不会通知 root，仍为 `queued` 的批次在期限内返回兜底。连续新消息不会无限延长本批等待。引用桥在发送前用 `reserve` 复查并持久登记本次发送，按批次发送紧凑交接提示；该检查不能消除检查后极小的并发窗口，root 收到时仍须核实当前回执。
 
-桥的 `wait --timeout 4`、helper 内最多每 0.5 秒检查和看板刷新均为已运行程序的机械循环；保留的 `functions.exec` cell 继续执行时无需模型逐次恢复。`swarm_dispatch.py wait` 自身超时上限为 10 秒，这是队列 helper 的实现限制，不是原生 `collaboration.wait_agent` 的上限。主会话仍按 [按事件等待](../SKILL.md#派发和等待) 原生阻塞等待，不能每次 helper/原生等待超时就读进度或汇报。桥只服务明确请求的交接提及，不把 checkpoint 转成唤醒；没有明确保留 cell 时不能称它在线。
+桥的 `wait --timeout 4`、helper 内最多每 0.5 秒检查和看板刷新均为已运行程序的机械循环；保留的 `functions.exec` cell 继续执行时无需模型逐次恢复。`swarm_dispatch.py wait` 自身超时上限为 10 秒，这是队列 helper 的实现限制，不是原生 `collaboration.wait_agent` 的上限。主会话仍按 [按事件等待](../SKILL.md#3-派发与等待) 原生阻塞等待，不能每次 helper/原生等待超时就读进度或汇报。桥只服务明确请求的交接提及，不把 checkpoint 转成唤醒；没有明确保留 cell 时不能称它在线。
 
 ## 运行期间的更新
 

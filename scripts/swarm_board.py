@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 ASSET = Path(__file__).resolve().parents[1] / 'assets' / 'board.html'
 COUNTERS = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'total_tokens')
@@ -270,6 +270,20 @@ class Board:
         self.usage_key = None
         self.usage_counts = {}
         self.revision, self.digest, self.state = 0, '', {}
+        self.state_json = '{}'
+
+    def brief_state(self):
+        """Compact snapshot for coordinators: no posts, edges or per-member usage detail."""
+        with self.condition:
+            state = self.state
+        keys = ('id', 'name', 'nickname', 'path', 'status', 'employment', 'stageId', 'stageTitle', 'isRoot', 'parentId')
+        shared = state.get('sharedBoard') or {}
+        return {'version': state.get('version'), 'runId': state.get('runId'), 'since': state.get('since'), 'updatedAt': state.get('updatedAt'),
+                'members': [{key: member.get(key) for key in keys} for member in state.get('members', [])],
+                'stages': state.get('stages', []), 'totals': state.get('totals', {}),
+                'sharedBoard': {'enabled': shared.get('enabled'), 'pending': shared.get('pending'), 'membersFile': shared.get('membersFile'),
+                                'bridge': (shared.get('bridge') or {}).get('status')},
+                'warnings': state.get('warnings', [])}
 
     def discover(self):
         for path in self.sessions_dir.glob('*/*/*/*.jsonl'):
@@ -412,6 +426,7 @@ class Board:
             state['updatedAt'] = now()
             with self.condition:
                 self.state, self.digest = state, digest
+                self.state_json = json.dumps(state, ensure_ascii=False)
                 self.revision += 1
                 self.condition.notify_all()
 
@@ -489,8 +504,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_headers(200, 'text/html; charset=utf-8', len(body))
             self.wfile.write(body)
         elif route == '/api/state':
-            with self.server.board.condition:
-                body = json.dumps(self.server.board.state, ensure_ascii=False).encode()
+            if parse_qs(urlsplit(self.path).query).get('brief') == ['1']:
+                body = json.dumps(self.server.board.brief_state(), ensure_ascii=False).encode()
+            else:
+                with self.server.board.condition:
+                    body = self.server.board.state_json.encode()
             self.send_headers(200, 'application/json; charset=utf-8', len(body))
             self.wfile.write(body)
         elif route.startswith('/api/board/file/'):
@@ -516,7 +534,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         if last == self.server.board.revision:
                             self.server.board.condition.wait(timeout=10)
                         if last != self.server.board.revision:
-                            data = json.dumps(self.server.board.state, ensure_ascii=False)
+                            data = self.server.board.state_json
                             last = self.server.board.revision
                         else:
                             data = None
