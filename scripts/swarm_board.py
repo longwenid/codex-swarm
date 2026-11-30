@@ -334,28 +334,7 @@ class Board:
         return counts
 
     def annotations(self):
-        if not self.bus:
-            return {}
-        scoped = self.bus.root / 'dashboard-members.json'
-        legacy = Path(self.workspace) / 'work/swarm/dashboard-members.json'
-        saved = self.bus.root / 'dashboard-members.legacy.json'
-        def read(path):
-            try:
-                data = json.loads(path.read_text())
-                if isinstance(data, dict) and data.get('threadId') == self.thread_id:
-                    return data
-            except (ValueError, OSError):
-                pass
-            return None
-        with self.bus._lock():
-            current = read(scoped)
-            if current is not None:
-                return current
-            last = read(saved)
-            current = read(legacy)
-            if current is not None and current != last:
-                self.bus._atomic(saved, current)
-            return current or last or {}
+        return self.bus.read_dashboard_members() if self.bus else {}
 
     def _refresh(self):
         self.discover()
@@ -414,27 +393,17 @@ class Board:
                       dismissed=sum(member['employment'] == 'dismissed' for member in members))
         bridge = {'status': 'offline', 'mode': 'host-cell', 'message': '唤醒桥离线；提及保存在队列，尚未派发。'}
         if self.bus:
-            roster_path = self.bus.root / 'roster.json'
             roster = [{key: member.get(key) for key in ('id', 'name', 'nickname', 'path', 'parentId')} for member in members if member['employment'] == 'employed']
-            with self.bus._lock():
-                try:
-                    old_roster = json.loads(roster_path.read_text())
-                except (OSError, ValueError):
-                    old_roster = None
-                if old_roster != roster:
-                    self.bus._atomic(roster_path, roster)
-            try:
-                heartbeat = json.loads((self.bus.root / 'bridge.json').read_text())
-                if heartbeat.get('threadId') == self.thread_id and heartbeat.get('status') == 'online' and time.time() - timestamp(heartbeat.get('at', '')) < 15:
-                    bridge = {**heartbeat, 'status': 'online', 'message': '会话唤醒桥在线；提及将提交给协调者进行原生派发。'}
-            except (OSError, ValueError, AttributeError):
-                pass
+            self.bus.update_roster(roster)
+            heartbeat = self.bus.bridge_heartbeat()
+            if heartbeat:
+                bridge = {**heartbeat, 'message': '会话唤醒桥在线；提及将提交给协调者进行原生派发。'}
         state = dict(version=1, title='Swarm', runId=self.thread_id, workspace=Path(self.workspace or '').name or '本地工作区',
                      since=datetime.fromtimestamp(self.since, timezone.utc).isoformat(), source='Codex 本地运行记录', readOnly=not bool(self.bus),
                      members=members, stages=stages, posts=posts[-500:], edges=[dict(source=a, target=b, count=count, kind=kind) for (a, b, kind), count in edges.items()],
                      totals=totals, sharedBoard={'enabled': bool(self.bus), 'bridge': bridge, 'pending': len(self.bus.pending_wakes(include_text=False)) if self.bus else 0,
                                                'root': str(self.bus.root) if self.bus else None,
-                                               'membersFile': str(self.bus.root / 'dashboard-members.json') if self.bus else None},
+                                               'membersFile': str(self.bus.dashboard_members_file) if self.bus else None},
                      warnings=['原生加密消息仅显示元数据；共享板消息及交接文件对本团队可见。'])
         if totals['usageEstimated']:
             state['warnings'].append('部分成员只有快照或响应记录不完整，所示用量含估算或缺项。')
@@ -529,16 +498,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if not match or not self.server.board.bus:
                 self.send_error(404)
                 return
+            ident, part = match.groups()
             try:
-                event = self.server.board.bus._load(match[1])
-                file = Path(event['submissionPath'] if match[2] == 'note' else event['attachments'][int(match[2])]['path'])
-                if not file.resolve().is_relative_to(self.server.board.bus.root / 'artifacts' / match[1]) or file.is_symlink():
-                    raise ValueError('invalid handoff file')
-                body = file.read_bytes()
+                body = self.server.board.bus.read_handoff_file(ident, None if part == 'note' else int(part))
             except (TypeError, KeyError, IndexError, OSError, ValueError):
                 self.send_error(404)
                 return
-            self.send_headers(200, 'text/plain; charset=utf-8' if match[2] == 'note' else 'application/octet-stream', len(body))
+            self.send_headers(200, 'text/plain; charset=utf-8' if part == 'note' else 'application/octet-stream', len(body))
             self.wfile.write(body)
         elif route == '/api/events':
             self.send_headers(200, 'text/event-stream; charset=utf-8')

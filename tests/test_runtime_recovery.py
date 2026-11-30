@@ -1,15 +1,17 @@
 """Regression tests for native telemetry, durable dispatch and bounded handoffs."""
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from swarm_batch import usage
-from swarm_board import Board
+from swarm_board import Board, DashboardServer
 from swarm_bus import Bus, MAX_JOURNAL_READ
 
 
@@ -88,6 +90,38 @@ class RuntimeTests(unittest.TestCase):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_dashboard_downloads_handoff_note_and_attachment(self):
+        artifact = self.workspace / 'draft.txt'
+        artifact.write_bytes(b'draft bytes\n')
+        event = self.bus.publish('human', 'Review the draft', ['worker'], [artifact], self.roster)
+        board = Board(self.sessions, 'r', workspace=self.workspace)
+        with DashboardServer(('127.0.0.1', 0), board) as server:
+            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+            worker.start()
+            client = HTTPConnection(*server.server_address, timeout=3)
+            try:
+                base = f"/api/board/file/{event['id']}"
+                client.request('GET', f'{base}/note')
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader('Content-Type'), 'text/plain; charset=utf-8')
+                self.assertIn(b'Review the draft', response.read())
+
+                client.request('GET', f'{base}/0')
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader('Content-Type'), 'application/octet-stream')
+                self.assertEqual(response.read(), artifact.read_bytes())
+
+                client.request('GET', f'{base}/1')
+                response = client.getresponse()
+                self.assertEqual(response.status, 404)
+                response.read()
+            finally:
+                client.close()
+                server.shutdown()
+                worker.join()
 
     def test_failed_notifications_survive_restart_backoff_and_do_not_rewake_receipts(self):
         event = self.bus.publish('human', 'handoff', ['worker'], [], self.roster)
