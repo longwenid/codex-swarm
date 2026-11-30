@@ -6,7 +6,7 @@ A skill for coordinating Codex subagents on work that benefits from clear owners
 
 Inspired by the Gemini Swarm workflow and built on Codex native subagent, messaging and wait tools.
 
-**Current release · 1.4.3 · 2026-11-30.** The project is now distributed under the **Apache License 2.0**, replacing the pending-license candidate. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.3.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.4.4 · 2026-11-30.** The long shared-board and dashboard references are split into small topic files under `references/`, with a shared index and a task-planning guide plus validator. Windows encoding and test fixes are included. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.4.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
@@ -29,11 +29,12 @@ $swarm Open the dashboard.
 
 ## How collaboration works
 
-1. **Assign work.** The main chat chooses workers based on dependencies and file ownership and arranges independent review around the agreed acceptance criteria.
-2. **Hand off evidence.** Workers save complete deliverables and reports to files. The main chat waits for native events and handles decisions, blockers and completion using short updates and file paths.
-3. **Review the current version.** Independent reviewers read the actual materials. After a revision, the original reviewer rechecks the affected scope and binds their approval to the current version.
+1. **Plan the split.** Before the first dispatch, the main chat clarifies the goal and acceptance criteria, cuts tasks by deliverable, orders them into dependency waves, declares every stage up front and checks the plan with `scripts/swarm_plan.py`. [Task planning guide](references/task-planning.md)
+2. **Assign work.** The main chat chooses workers based on dependencies and file ownership and arranges independent review around the agreed acceptance criteria.
+3. **Hand off evidence.** Workers save complete deliverables and reports to files. The main chat waits for native events and handles decisions, blockers and completion using short updates and file paths.
+4. **Review the current version.** Independent reviewers read the actual materials. After a revision, the original reviewer rechecks the affected scope and binds their approval to the current version.
 
-The detailed workflow covers teammate reuse, event waits, safe handoffs and usage accounting. Optional batch scripts can freeze inputs, bind reviews to a version and seal deliverables. [Skill instructions](SKILL.md) · [Batch commands](references/shared-board.md#固定批次脚本)
+The detailed workflow covers teammate reuse, event waits, safe handoffs and usage accounting. Optional batch scripts can freeze inputs, bind reviews to a version and seal deliverables. [Skill instructions](SKILL.md) · [Batch commands](references/batch-scripts.md#固定批次脚本)
 
 ## Swarm HQ dashboard
 
@@ -71,7 +72,7 @@ Use the actual main chat ID and open the URL printed by the service. The default
 
 ## Development and release
 
-Run the core checks from the repository root. The layout check also requires Node.js.
+Run the core checks from the repository root. The layout check also requires Node.js. On Windows use `python` in place of `python3`.
 
 ```sh
 python3 factory.py --version

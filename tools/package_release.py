@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_FILES = (
     'PUBLISHING.md', 'LICENSE.example', 'THIRD_PARTY_NOTICES.md',
-    'docs/releases/v1.1.0.md', 'docs/releases/v1.2.0.md', 'docs/releases/v1.3.0.md', 'docs/releases/v1.3.1.md', 'docs/releases/v1.4.0.md', 'docs/releases/v1.4.1.md', 'docs/releases/v1.4.2.md', 'docs/releases/v1.4.3.md', '.ferryignore',
+    'docs/releases/v1.1.0.md', 'docs/releases/v1.2.0.md', 'docs/releases/v1.3.0.md', 'docs/releases/v1.3.1.md', 'docs/releases/v1.4.0.md', 'docs/releases/v1.4.1.md', 'docs/releases/v1.4.2.md', 'docs/releases/v1.4.3.md', 'docs/releases/v1.4.4.md', '.ferryignore',
     'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
     'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs',
     'VERSION', 'RELEASE.json', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
@@ -27,6 +27,11 @@ RELEASE_FILES = (
     'scripts/swarm_batch.py', 'tests/test_swarm_batch.py', 'tests/test_runtime_recovery.py',
     'docs/images/factory-overview.jpg', 'docs/images/shared-board.jpg',
     'tests/test_stage_metadata.py', 'tests/office-layout.mjs', 'tests/test_release_package.py',
+    'references/task-planning.md', 'scripts/swarm_plan.py', 'tests/test_swarm_plan.py',
+    'references/bus-handoff.md', 'references/long-tasks.md', 'references/lifecycle.md',
+    'references/batch-scripts.md', 'references/batch-review.md', 'references/natural-batches.md',
+    'references/nested-handoff.md', 'references/host-bridge.md', 'references/hq-office.md',
+    'references/hq-stages.md', 'tests/test_docs.py',
 )
 
 

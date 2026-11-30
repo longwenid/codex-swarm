@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = (ROOT / 'VERSION').read_text().strip()
+VERSION = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
 
 
 def main():
@@ -32,7 +32,7 @@ def main():
                           'errors': errors, 'ready': ready}, ensure_ascii=False))
         return int(not ready)
     config_path = ROOT / 'work/swarm/factory-config.json'
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    config = json.loads(config_path.read_text(encoding='utf-8')) if config_path.exists() else {}
     thread_id = args.thread_id or config.get('threadId')
     since = args.since or (config.get('since') if thread_id == config.get('threadId') else None)
     command = [sys.executable, str(ROOT / 'scripts/swarm_board.py'), 'serve',

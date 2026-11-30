@@ -13,6 +13,19 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 
+def _can_symlink():
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            (Path(folder) / 'l').symlink_to(Path(folder), target_is_directory=True)
+            return True
+        except (OSError, NotImplementedError):
+            return False
+
+
+CAN_SYMLINK = _can_symlink()
+
+
 class ReleasePackageTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -45,7 +58,7 @@ class ReleasePackageTests(unittest.TestCase):
 
     def test_ferry_scope_matches_source_and_includes_complete_vendor_bundle(self):
         declared = set(release.release_file_names(PROJECT))
-        rules = (PROJECT / '.ferryignore').read_text().splitlines()
+        rules = (PROJECT / '.ferryignore').read_text(encoding='utf-8').splitlines()
         self.assertIn('*', rules)
         allowed_files = {line[2:] for line in rules
                          if line.startswith('!/') and not line.endswith('/')}
@@ -63,6 +76,7 @@ class ReleasePackageTests(unittest.TestCase):
         with zipfile.ZipFile(result['archive']) as archive:
             self.assertTrue(all(name.startswith('swarm-factory-' + result['version'] + '/') for name in archive.namelist()))
 
+    @unittest.skipUnless(CAN_SYMLINK, 'creating symlinks needs extra privileges on this OS')
     def test_local_install_replaces_only_owned_link_and_excludes_archived_skills(self):
         base = Path(self.temp.name)
         old = self.root / 'work/archive/SKILL.md'
@@ -103,14 +117,14 @@ class ReleasePackageTests(unittest.TestCase):
                         'CHANGELOG.md': ('## ' + release.validate_release(self.root)[0], '## 9.9.9')}
         for name, (before, after) in replacements.items():
             path = self.root / name
-            original = path.read_text()
+            original = path.read_text(encoding='utf-8')
             with self.subTest(name=name):
-                path.write_text(original.replace(before, after, 1))
+                path.write_text(original.replace(before, after, 1), encoding='utf-8')
                 with self.assertRaises(ValueError):
                     release.validate_release(self.root)
-                path.write_text(original)
+                path.write_text(original, encoding='utf-8')
         path = self.root / 'assets/board.html'
-        path.write_text(path.read_text().replace('共享协作 · v', '共享协作 · v9', 1))
+        path.write_text(path.read_text(encoding='utf-8').replace('共享协作 · v', '共享协作 · v9', 1), encoding='utf-8')
         with self.assertRaises(ValueError):
             release.validate_release(self.root)
 
@@ -126,6 +140,7 @@ class ReleasePackageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.verify_archive(path, 'sample', payload)
 
+    @unittest.skipUnless(CAN_SYMLINK, 'creating symlinks needs extra privileges on this OS')
     def test_symlinked_release_resource_is_rejected(self):
         path = self.root / 'README.md'
         path.unlink()

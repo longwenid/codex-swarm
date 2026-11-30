@@ -18,9 +18,9 @@ Preserve the bundled Three.js MIT license and third-party notices regardless of 
 
 ### Validate the source / 验证源码
 
-Install Python 3.10+ and Git. Node.js is required for the layout check. Run these commands from the directory containing `SKILL.md`.
+Install Python 3.10+ and Git. Node.js is required for the layout check. On Windows use `python` in place of `python3`. Run these commands from the directory containing `SKILL.md`.
 
-安装 Python 3.10+ 和 Git。布局检查另需 Node.js。在 `SKILL.md` 所在目录运行以下命令。
+安装 Python 3.10+ 和 Git。布局检查另需 Node.js。Windows 上用 `python` 代替 `python3`。在 `SKILL.md` 所在目录运行以下命令。
 
 ```sh
 python3 factory.py --version
@@ -30,9 +30,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 node tests/office-layout.mjs
 ```
 
-These checks cover source completeness, release metadata, batch consistency, stage assignment and office geometry. Native delivery still needs evidence from actual execution. Check the README links and isolated screenshots when preparing the source handoff.
+These checks cover source completeness, release metadata, batch consistency, stage assignment, task-plan validation and office geometry. Symlink tests are skipped on systems that cannot create symlinks without extra privileges. Native delivery still needs evidence from actual execution. Check the README links and isolated screenshots when preparing the source handoff.
 
-检查覆盖源码完整性、版本元数据、批次一致性、环节归属和看板布局。原生派发与接收以实际执行记录为准。准备交接时也检查 README 链接和隔离示意截图。
+检查覆盖源码完整性、版本元数据、批次一致性、环节归属、任务计划校验和看板布局。无法免特权创建符号链接的系统会跳过符号链接测试。原生派发与接收以实际执行记录为准。准备交接时也检查 README 链接和隔离示意截图。
 
 ### Build archives / 生成压缩包
 
@@ -41,9 +41,9 @@ python3 tools/package_release.py
 python3 tools/package_release.py --source
 ```
 
-The first command creates `dist/swarm-factory-1.4.2.zip` with a SHA-256 checksum and per-file manifest. The second creates `dist/swarm-factory-1.4.2-github-source.zip` from the same release allowlist. Keep previous release artifacts.
+The first command creates `dist/swarm-factory-<version>.zip` with a SHA-256 checksum and per-file manifest. The second creates `dist/swarm-factory-<version>-github-source.zip` from the same release allowlist. `<version>` is the content of the `VERSION` file (currently 1.4.4). Keep previous release artifacts.
 
-第一条命令生成 `dist/swarm-factory-1.4.2.zip`、SHA-256 校验值和逐文件清单。第二条命令按同一白名单生成 GitHub 源码交接包 `dist/swarm-factory-1.4.2-github-source.zip`。保留旧版本产物。
+第一条命令生成 `dist/swarm-factory-<version>.zip`、SHA-256 校验值和逐文件清单。第二条命令按同一白名单生成 GitHub 源码交接包 `dist/swarm-factory-<version>-github-source.zip`。`<version>` 取自 `VERSION` 文件（当前为 1.4.4）。保留旧版本产物。
 
 ### Prepare a Ferry release / 准备 Ferry 发布
 
@@ -105,7 +105,7 @@ Review the staged files. Include the selected `LICENSE` and verify the source pl
 核对暂存文件，确认已包含选定的 `LICENSE`，源码里的待填项均已处理。将本地 `work/`、`outputs/`、`archive/`、`dist/`、会话记录、个人配置和凭据留在版本控制之外。提交和推送使用发布电脑上配置的 Git 身份与认证。
 
 ```sh
-git commit -m "Release Swarm Factory 1.4.2"
+git commit -m "Release Swarm Factory <version>"
 git remote add origin 'https://github.com/<owner>/<repo>.git'
 git push -u origin main
 ```
@@ -117,10 +117,10 @@ Tag the verified commit after pushing it.
 已核验的提交推送后，创建并推送标签。
 
 ```sh
-git tag -a v1.4.2 -m "Swarm Factory 1.4.2"
-git push origin v1.4.2
+git tag -a v<version> -m "Swarm Factory <version>"
+git push origin v<version>
 ```
 
-Create a GitHub Release from `v1.4.2` titled **Swarm Factory v1.4.2**. Use the bilingual release notes for the description. GitHub source downloads represent the tagged commit. The local ZIP files above are separately packaged artifacts. [Release notes](docs/releases/v1.4.2.md)
+Create a GitHub Release from `v<version>` titled **Swarm Factory v<version>**. Use the bilingual release notes for the description. GitHub source downloads represent the tagged commit. The local ZIP files above are separately packaged artifacts. [Release notes](docs/releases/v1.4.4.md)
 
-基于 `v1.4.2` 创建 GitHub Release，标题使用 **Swarm Factory v1.4.2**，正文使用双语发布说明。GitHub 的源码下载对应打标签的提交，本地 ZIP 由上述打包命令生成。[双语发布说明](docs/releases/v1.4.2.md)
+基于 `v<version>` 创建 GitHub Release，标题使用 **Swarm Factory v<version>**，正文使用对应版本 `docs/releases/v<version>.md` 的双语发布说明。GitHub 的源码下载对应打标签的提交，本地 ZIP 由上述打包命令生成。[当前版本发布说明](docs/releases/v1.4.4.md)

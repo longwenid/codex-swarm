@@ -44,7 +44,7 @@ def timestamp(value):
 
 def metadata(path):
     try:
-        with path.open() as stream:
+        with path.open(encoding='utf-8') as stream:
             row = json.loads(stream.readline())
         if not isinstance(row, dict) or row.get('type') != 'session_meta':
             return None
@@ -283,7 +283,7 @@ class Board:
             raise ValueError('找不到指定 Codex chat 的本地运行记录')
         if not self.explicit_since and not self.sessions:
             latest = root['at']
-            with root['file'].open() as stream:
+            with root['file'].open(encoding='utf-8') as stream:
                 for line in stream:
                     try:
                         event = json.loads(line)
@@ -590,7 +590,7 @@ def main():
     if args.runtime_file:
         runtime_path = Path(args.runtime_file)
         runtime_path.parent.mkdir(parents=True, exist_ok=True)
-        runtime_path.write_text(json.dumps(runtime, ensure_ascii=False, indent=2))
+        runtime_path.write_text(json.dumps(runtime, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(runtime, ensure_ascii=False), flush=True)
     threading.Thread(target=board.watch, daemon=True).start()
     try:

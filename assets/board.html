@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="application-name" content="Swarm Factory">
-<meta name="application-version" content="1.4.3">
+<meta name="application-version" content="1.4.4">
 <title>Swarm HQ · 环节工作空间</title>
 <style>
 :root{--bg:#101115;--panel:#17181e;--card:#1d1f27;--line:#2c2e39;--text:#e9eaf2;--muted:#9498aa;--accent:#a49aff;--green:#6dd8ac;--red:#f5919d;--yellow:#e5c481;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;color:var(--text);background:var(--bg)}
@@ -36,6 +36,62 @@
 .office-team-strip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;background:#17272a;border-bottom:1px solid #31433f;font-size:12px;color:#b9d7c8}.office-team-strip small{font-size:11px;color:#8eaaa0;margin-left:10px}.office-team-strip>span:last-child{font-variant-numeric:tabular-nums;color:#b4caaf}
 @media(max-width:700px){.office-team-strip{padding:9px 12px;flex-wrap:wrap;gap:7px;font-size:11px}.office-team-strip small{font-size:10px;margin-left:6px}}
 
+/* Visual polish layer: refined palette, depth, glass panels, pixel-studio accents */
+:root{--bg:#0b1014;--panel:#131b22;--card:#18222a;--line:#26343d;--text:#eaf2f1;--muted:#8ea3ab;--accent:#7cf0c8;--accent2:#7aa8ff;--glow:0 0 0 1px #7cf0c826,0 8px 30px #7cf0c814;--radius:14px}
+body{background:radial-gradient(1100px 600px at 85% -10%,#1b3a3a55,transparent 60%),radial-gradient(900px 500px at -10% 110%,#22305a44,transparent 60%),var(--bg);background-attachment:fixed;-webkit-font-smoothing:antialiased}
+::selection{background:#7cf0c840}
+*{scrollbar-width:thin;scrollbar-color:#2f424b transparent}
+button{transition:background .18s,border-color .18s,transform .12s,box-shadow .18s,color .18s}
+button:active:not(:disabled){transform:translateY(1px)}
+h1{background:linear-gradient(90deg,#f2fffb,#9be9d2 60%,#9bbcff);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:700}
+.sidebar{background:linear-gradient(180deg,#111a20,#0e151a);border-right:1px solid #1f2d35;box-shadow:6px 0 30px #0006}
+.brandmark i{background:linear-gradient(135deg,#9ff7d8,#5fd0b0);box-shadow:2px 2px 0 #2b6b59,0 0 12px #7cf0c866}
+.member-button{border-radius:11px}
+.member-button:hover{background:#7cf0c80a;border-color:#7cf0c822}
+.member-button.selected{background:linear-gradient(90deg,#7cf0c81a,#7cf0c805);border-color:#7cf0c855;box-shadow:inset 3px 0 0 var(--accent)}
+.avatar{border-radius:9px;border-color:#7cf0c840;background:linear-gradient(145deg,#1f3a38,#16262b);color:#bff8e6;box-shadow:2px 2px 0 #0a1216}
+.dot.working{animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 3px #8ae2b51a}50%{box-shadow:0 0 0 6px #8ae2b500}}
+.metrics{border-radius:var(--radius);background:linear-gradient(135deg,#16222a99,#111a21cc);border-color:#27363f;backdrop-filter:blur(8px);box-shadow:var(--glow)}
+.metric{transition:background .2s}.metric:hover{background:#7cf0c808}
+.metric-value{background:linear-gradient(180deg,#fff,#b4eedb);-webkit-background-clip:text;background-clip:text;color:transparent;font-variant-numeric:tabular-nums}
+.tabs{border-bottom-color:#22313a}
+.tab{position:relative;transition:color .2s}.tab:hover{color:var(--text)}
+.tab[aria-selected=true]{border-color:var(--accent);text-shadow:0 0 14px #7cf0c855}
+.pill{background:#7cf0c814;color:#9fe9cf;border-radius:999px;padding:2px 8px}
+input[type=search],select{background:#0f171d;border-color:#2a3a44;border-radius:10px}
+input[type=search]:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px #7cf0c820;outline:0}
+.follow{border-radius:10px}.follow:hover{border-color:#7cf0c855}
+.office-frame{border:1px solid #2c3f48;border-radius:18px;background:radial-gradient(ellipse at 50% 40%,#2a4650,#111b22 78%);box-shadow:0 24px 70px #0007,0 0 0 1px #7cf0c812,inset 0 1px 0 #ffffff10}
+.office-top{background:linear-gradient(180deg,#ffffff08,transparent);border-bottom-color:#2c3f48}
+.office-top strong{letter-spacing:.3px}
+.office-top .eyebrow{color:var(--accent)!important;opacity:.85}
+.office-controls button{background:#ffffff08;border-color:#355059;border-radius:9px}
+.office-controls button:hover{background:#7cf0c814;border-color:var(--accent);color:#eafff8}
+.office-stage{box-shadow:inset 0 0 60px #0006}
+.office-hint,.office-label,.office-room-label{backdrop-filter:blur(6px);box-shadow:0 4px 14px #0005}
+.office-label{border-radius:6px;transition:border-color .15s,background .15s}
+.office-label:hover{border-color:var(--accent)}
+.office-label.selected{box-shadow:0 0 0 1px #b8ffe4,0 0 16px #7cf0c866}
+.office-rooms{background:#101a20}
+.room-nav-item{border-radius:12px;background:linear-gradient(180deg,#203038,#192830);border:1px solid #33474f;border-top:2px solid var(--room-color);box-shadow:0 3px 10px #0004}
+.room-nav-item:hover{transform:translateY(-2px);box-shadow:0 8px 18px #0006}
+.room-nav-item[aria-pressed="true"]{background:linear-gradient(180deg,#2c4743,#213733);box-shadow:0 0 0 1px var(--room-color),0 8px 22px #0006}
+.office-team-strip,.office-bottom{background:#111b21}
+.office-detail,.graph-detail,.member-card,.shared-composer,.graph-frame{border-radius:var(--radius);background:linear-gradient(160deg,#16222a,#121b21);border-color:#2a3a43;box-shadow:0 6px 24px #0004}
+.member-card{transition:transform .18s,border-color .18s,box-shadow .18s}
+.member-card:hover{transform:translateY(-3px);border-color:#7cf0c855;box-shadow:var(--glow)}
+.post{border-radius:10px;transition:background .15s}.post:hover{background:#7cf0c808}
+.kind{border-radius:999px;padding:3px 9px}
+.shared-composer button{background:linear-gradient(135deg,#9ff7d8,#5fd0b0);box-shadow:0 4px 14px #7cf0c833;border-radius:9px}
+.shared-composer button:hover{filter:brightness(1.08);background:linear-gradient(135deg,#a9ffe0,#6adcbc)}
+.shared-composer textarea{border-radius:10px}.shared-composer textarea:focus{border-color:var(--accent);outline:0;box-shadow:0 0 0 3px #7cf0c820}
+dialog{background:linear-gradient(160deg,#18242c,#111a20);border-color:#35505a;border-radius:18px;box-shadow:0 30px 90px #000a}
+dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
+.empty-symbol{border-radius:16px;background:#7cf0c80d;border-color:#7cf0c840;box-shadow:0 0 24px #7cf0c81f}
+.connection[data-state=live] .dot{animation:pulse 2s infinite}
+.room-nav-item{min-width:200px}.room-nav-item strong{max-width:340px;font-size:15px}.room-nav-item small{font-size:12px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body class="office-mode">
@@ -44,7 +100,7 @@
     <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>Swarm <span class="pill">HQ</span></div>
     <div class="side-heading"><span class="eyebrow">协作成员</span><span class="pill" id="sideCount">—</span></div>
     <nav class="side-members" id="sideMembers" aria-label="按成员筛选"><p class="side-empty">正在读取真实会话…</p></nav>
-    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.4.3</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
+    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.4.4</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
   </aside>
   <main class="main">
     <header class="topline"><div><h1 id="title">协作看板</h1><p class="subtitle" id="subtitle">正在连接本地会话记录</p></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
@@ -241,7 +297,7 @@ function renderOfficeDetail() {
   const task=el('div','detail-task'); task.append(el('p','detail-caption',m.model || '模型未记录'),el('p','',m.currentTask || m.brief || '等待任务记录'));
   const usage=el('div','office-usage'); const tokens=el('div');tokens.append(el('p','detail-caption','Token'),el('p','',format((m.inputTokens||0)+(m.outputTokens||0)))); const turns=el('div');turns.append(el('p','detail-caption','模型响应'),el('p','',format(m.turns)));usage.append(tokens,turns); box.append(person,task,usage);
 }
-window.addEventListener('swarm-select-member',event => { if (memberMap.has(event.detail?.id)) { selectedNode=event.detail.id; renderOfficeDetail(); } });
+window.addEventListener('swarm-select-member',event =>{ if (event.detail?.id == null) { selectedNode=null; renderOfficeDetail(); } else if (memberMap.has(event.detail.id)) { selectedNode=event.detail.id; renderOfficeDetail(); } });
 
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click',() => {
   tab = button.dataset.tab; document.body.classList.toggle('office-mode',tab === 'office'); document.querySelectorAll('[data-tab]').forEach(item => item.setAttribute('aria-selected',String(item === button)));

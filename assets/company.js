@@ -27,10 +27,10 @@ function startOffice() {
     #officeStage{position:relative;overflow:hidden;isolation:isolate;touch-action:none;min-height:360px}
     #officeStage>canvas{display:block;width:100%;height:100%;outline:none;image-rendering:pixelated}
     .office-label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
-    .office-person-label{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:82px;min-width:82px;max-width:82px;height:25px;padding:4px 7px;border:1px solid #8ba2b542;border-radius:5px;background:#12232bdd;color:#f0f5ed;font:500 12px/1.2 system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 5px #0003;transform:translate(-50%,-100%);transition:background .15s,border-color .15s;pointer-events:auto;cursor:pointer}
-    .office-person-label strong{display:block;overflow:hidden;text-overflow:ellipsis;max-width:83px;font-weight:500}.office-person-label::before{content:"";width:5px;height:5px;border-radius:50%;background:#aabed0;flex:none}.office-person-label[data-status="working"]::before{background:#83d9b8}.office-person-label[data-status="completed"]::before{background:#e4c87c}.office-person-label[data-status="stopped"]::before{background:#8a9b9e}.office-person-label[data-status="error"]::before{background:#f09590}
+    .office-person-label{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:82px;min-width:82px;max-width:82px;height:25px;padding:4px 7px;border:2px solid #3b5566;border-radius:3px;background:#0d1822ee;color:#f0f8f4;font:600 11px/1.2 'Cascadia Mono',ui-monospace,Consolas,system-ui,sans-serif;white-space:nowrap;box-shadow:0 3px 0 #05090d,0 6px 12px #0006;transform:translate(-50%,-100%);transition:background .15s,border-color .15s;pointer-events:auto;cursor:pointer}
+    .office-person-label strong{display:block;overflow:hidden;text-overflow:ellipsis;max-width:83px;font-weight:500}.office-person-label::before{content:"";width:6px;height:6px;border-radius:0;background:#aabed0;flex:none}.office-person-label[data-status="working"]::before{background:#4dffc4;box-shadow:0 0 6px #4dffc4}.office-person-label[data-status="completed"]::before{background:#e4c87c}.office-person-label[data-status="stopped"]::before{background:#8a9b9e}.office-person-label[data-status="error"]::before{background:#f09590}
     .office-person-label small{display:none}
-    .office-task-tooltip{position:fixed;z-index:100;box-sizing:border-box;width:230px;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid #577980;border-radius:7px;background:#13252af5;color:#d8e9e8;font:13px/1.55 system-ui,sans-serif;box-shadow:0 8px 24px #0004;pointer-events:none;transform:translateX(-50%);overflow:hidden}
+    .office-task-tooltip{position:fixed;z-index:100;box-sizing:border-box;width:230px;max-width:calc(100vw - 16px);padding:10px 12px;border:2px solid #3f6a75;border-radius:4px;background:#0c1820f5;color:#d8e9e8;font:13px/1.55 system-ui,sans-serif;box-shadow:0 8px 24px #0004;pointer-events:none;transform:translateX(-50%);overflow:hidden}
     .office-task-tooltip[hidden]{display:none}.office-task-tooltip strong{display:block;font-size:13px;margin-bottom:4px;color:#abdfca}.office-task-tooltip p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
     .office-sleep-label{position:absolute;transform:translate(-50%,-100%);color:#b5c9ea;text-shadow:0 1px 3px #102330;font:600 15px/1.2 ui-monospace,monospace;letter-spacing:2px;pointer-events:none}
     .office-sleep-label[hidden]{display:none}
@@ -38,7 +38,7 @@ function startOffice() {
     .office-wait-label::before{content:"";position:absolute;left:5px;top:2px;width:1px;height:5px;background:#e7bf69}
     .office-wait-label::after{content:"";position:absolute;left:5px;top:6px;width:4px;height:1px;background:#e7bf69}
     .office-wait-label[hidden]{display:none}
-    .office-person-label.selected{border-color:#f6d789;background:#35443cf5;box-shadow:0 0 0 2px #e7c96c33}
+    .office-person-label.selected{border-color:#ffd666;background:#2f3a24f5;box-shadow:0 3px 0 #05090d,0 0 14px #ffd66655}
     .office-person-label[data-lifecycle="arriving"]{border-color:#83d9b8;background:#20443d}.office-person-label[data-lifecycle="leaving"]{border-color:#d7b77f;background:#403a2d}
     .office-person-label.hovered{border-color:#91d9d0;z-index:5}
     .office-person-label[data-status="error"] small{color:#ffaaa1}
@@ -51,7 +51,8 @@ function startOffice() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.setClearColor(0x101f28, 1);
+  renderer.setClearColor(0x0a131a, 1);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
   renderer.domElement.setAttribute('aria-label', '像素公司三维场景，可拖动旋转、滚轮缩放、点击真实成员');
   renderer.domElement.setAttribute('role', 'img');
   renderer.domElement.tabIndex = 0;
@@ -72,7 +73,8 @@ function startOffice() {
   stage.append(empty);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x101f28);
+  scene.background = new THREE.Color(0x0a131a);
+  scene.fog = new THREE.Fog(0x0a131a, 70, 150);
   // Keep every dynamically added room visible at the overview scale.
   const camera = new THREE.OrthographicCamera(-17, 17, 13, -13, 0.1, 1000);
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -97,8 +99,8 @@ function startOffice() {
   };
   let needsFrame = true;
   home();
-  scene.add(new THREE.HemisphereLight(0xc7e4e7, 0x394645, 2.5));
-  const sun = new THREE.DirectionalLight(0xffeed2, 3.3);
+  scene.add(new THREE.HemisphereLight(0x9fc4ff, 0x2a2438, 1.9));
+  const sun = new THREE.DirectionalLight(0xffd9a8, 3.0);
   sun.position.set(-10, 22, 16);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -107,7 +109,8 @@ function startOffice() {
   sun.shadow.bias = -.0006;
   sun.shadow.normalBias = .04;
   scene.add(sun);
-  const fill = new THREE.DirectionalLight(0x84bfcf, 1.1);
+  const rim = new THREE.DirectionalLight(0xff7fc0, .7); rim.position.set(-14, 6, -16); scene.add(rim);
+  const fill = new THREE.DirectionalLight(0x4fd6ff, 1.3);
   fill.position.set(16, 8, -12);
   scene.add(fill);
 
@@ -124,6 +127,16 @@ function startOffice() {
     mesh.position.set(x, y, z); mesh.scale.set(w, h, d);
     mesh.castShadow = shadow; mesh.receiveShadow = true; parent.add(mesh); return mesh;
   };
+  const glow = (parent, x, y, z, w, h, d, color) => { const m = box(parent, x, y, z, w, h, d, color, false); m.material = mat(color, true); return m; };
+  const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
+  function tiled(mesh, w, d, a, b) {
+    const c = document.createElement('canvas'); c.width = c.height = 16; const x = c.getContext('2d');
+    x.fillStyle = '#' + a.getHexString(); x.fillRect(0, 0, 16, 16); x.fillStyle = '#' + b.getHexString(); x.fillRect(0, 0, 8, 8); x.fillRect(8, 8, 8, 8);
+    x.fillStyle = '#00000030'; x.fillRect(0, 0, 16, 1); x.fillRect(0, 0, 1, 16);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(Math.max(1, Math.round(w / 1.2)), Math.max(1, Math.round(d / 1.2)));
+    textTextures.push(t); const m = new THREE.MeshStandardMaterial({ map: t, roughness: .7 }); layoutMaterials.push(m); mesh.material = m; return mesh;
+  }
   const cylinder = (parent, x, y, z, r, h, color) => {
     const mesh = new THREE.Mesh(cylinderGeometry, mat(color));
     mesh.position.set(x, y, z); mesh.scale.set(r, h, r); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh;
@@ -133,14 +146,19 @@ function startOffice() {
   function sign(text, x, z, color) {
     const g = new THREE.Group(); g.position.set(x, .08, z); g.rotation.y = 0; staticGroup.add(g);
     // Compact wall plaque: no freestanding frame between the camera and the people.
-    box(g, 0, 1.5, 0, 3.8, .66, .16, 0x263e47);
-    box(g, 0, 1.87, 0, 3.9, .08, .18, color);
-    const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 192;
-    const c = canvas.getContext('2d'); c.fillStyle = '#142b32'; c.fillRect(0, 0, 640, 192);
-    c.font = `bold ${Math.min(100, 540 / Math.max(1, Array.from(text).length))}px system-ui, sans-serif`; c.fillStyle = '#ecf0db'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 320, 100);
-    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.minFilter = THREE.LinearFilter; textTextures.push(texture);
+    box(g, 0, 1.75, 0, 6.4, 1.1, .16, 0x0f1b24);
+    glow(g, 0, 2.33, 0, 6.5, .08, .18, color);
+    glow(g, 0, 1.17, 0, 6.5, .06, .18, color);
+    for (const s of [-1, 1]) { box(g, s * 3.1, 1.0, .02, .12, 1.0, .1, 0x2a3a4a); }
+    const canvas = document.createElement('canvas'); canvas.width = 1220; canvas.height = 180;
+    const c = canvas.getContext('2d'); c.fillStyle = '#0b1620'; c.fillRect(0, 0, 1220, 180); c.fillStyle = '#ffffff0d'; for (let y = 0; y < 180; y += 6) c.fillRect(0, y, 1220, 2);
+    c.fillStyle = '#' + new THREE.Color(color).getHexString(); c.fillRect(0, 0, 14, 180); c.fillRect(1206, 0, 14, 180);
+    let fs = 124; const label = String(text); c.textAlign = 'center'; c.textBaseline = 'middle';
+    do { c.font = `bold ${fs}px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif`; fs -= 4; } while (c.measureText(label).width > 1100 && fs > 40);
+    c.shadowColor = '#' + new THREE.Color(color).getHexString(); c.shadowBlur = 18; c.fillStyle = '#f2fffa'; c.fillText(label, 610, 94);
+    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4; texture.minFilter = THREE.LinearFilter; textTextures.push(texture);
     const faceMaterial = new THREE.MeshBasicMaterial({ map: texture }); layoutMaterials.push(faceMaterial);
-    const face = new THREE.Mesh(boxGeometry, faceMaterial); face.position.set(0, 1.5, .102); face.scale.set(3.6, .58, .025); g.add(face);
+    const face = new THREE.Mesh(boxGeometry, faceMaterial); face.position.set(0, 1.75, .102); face.scale.set(6.1, .9, .025); g.add(face);
     return g;
   }
   const layoutMaterials = [];
@@ -150,48 +168,77 @@ function startOffice() {
     for (const material of layoutMaterials.splice(0)) material.dispose();
   }
   function plant(x, z) {
-    box(staticGroup, x, .3, z, .6, .6, .6, 0xb29a7c);
-    box(staticGroup, x, .8, z, .65, .8, .6, 0x74a98a);
-    box(staticGroup, x + .15, 1.15, z, .5, .5, .48, 0x9fc59a);
+    box(staticGroup, x, .3, z, .6, .6, .6, 0xc2704a);
+    box(staticGroup, x, .62, z, .66, .08, .66, 0x8f4e32);
+    box(staticGroup, x, .85, z, .65, .8, .6, 0x2f9e63);
+    box(staticGroup, x + .15, 1.2, z, .5, .55, .48, 0x58d58a);
+    box(staticGroup, x - .2, 1.35, z, .3, .4, .3, 0x8cf0a8);
+  }
+  function roomDetails(room) {
+    const side = Math.sign(room.x) || 1, bz = room.back;
+    const rr = (n) => { let s = (room.index + 3) * 9301 + n * 49297; s = (s * 233280 + 1) % 233280; return s / 233280; };
+    const sx = room.x - side * 4.3, sz = bz + .5;
+    box(staticGroup, sx, .95, sz, 2.1, 1.9, .5, 0x4a3426);
+    for (let sh = 0; sh < 4; sh++) {
+      box(staticGroup, sx, .12 + sh * .52, sz - .02, 2.0, .06, .5, 0x6a4a34);
+      let bx = sx - .9; let n = 0;
+      while (bx < sx + .85) { const w = .1 + rr(sh * 20 + n) * .1, h = .28 + rr(sh * 20 + n + 7) * .14; box(staticGroup, bx + w / 2, .15 + sh * .52 + h / 2, sz - .02, w, h, .3, [0xe05a5a, 0x4fb8ff, 0xffd166, 0x7fe0a8, 0xb48cff, 0xf2f2f2][Math.floor(rr(sh * 20 + n + 3) * 6)], false); bx += w + .02; n++; }
+    }
+    const cx = room.x + side * 3.5;
+    box(staticGroup, cx, .45, bz + .6, .6, .9, .5, 0xdfe8ef); glow(staticGroup, cx, 1.2, bz + .6, .42, .55, .4, 0x7fd8ff); box(staticGroup, cx, .62, bz + .34, .12, .1, .08, 0x2b3544, false);
+    const wx = room.x - side * 1.6;
+    box(staticGroup, wx, .55, bz + 1.1, 1.7, 1.1, .08, 0xf2f4f6);
+    for (let i = 0; i < 4; i++) glow(staticGroup, wx - .4 + (i % 2) * .5, .9 - i * .15, bz + 1.15, .5 + (i % 3) * .15, .04, .02, [0xff7fa6, 0x4fb8ff, 0x3fe0b4, 0xffb347][i]);
+    box(staticGroup, wx, .06, bz + 1.1, 1.8, .06, .5, 0x3a4048);
+    box(staticGroup, room.x + side * 5.1, .62, bz + .11, .5, .5, .04, 0x10161e); glow(staticGroup, room.x + side * 5.1, .62, bz + .13, .08, .08, .02, 0xffffff);
+    for (let row = 0; row < Math.ceil(room.seatCount / 3); row++) {
+      const rz = bz + 3.2 + row * 3.6;
+      box(staticGroup, room.x, .072, rz, room.w - 1.4, .012, 2.5, mix(room.color, 0x101820, .62).getHex(), false);
+      glow(staticGroup, room.x, .08, rz - 1.27, room.w - 1.4, .008, .04, room.color);
+      glow(staticGroup, room.x, .08, rz + 1.27, room.w - 1.4, .008, .04, room.color);
+    }
   }
   function buildArchitecture(plan) {
     clearArchitecture();
     const centerZ = (grid.currentTop + grid.bottom) / 2, centerX = (grid.west + grid.east) / 2, depth = grid.bottom - grid.currentTop;
     // Build only occupied cells and the spine; an odd final cell leaves no fake hall opposite it.
-    box(staticGroup, 0, -.5, centerZ, plan.hallway, .8, depth, 0x233b44);
-    box(staticGroup, 0, -.06, centerZ, plan.hallway, .12, depth, 0x536763);
-    box(staticGroup, 0, .02, centerZ, plan.hallway, .045, depth - .5, 0x83988d);
-    for (let z = .3; z < plan.bottom; z += 1.6) box(staticGroup, 0, .05, z, .1, .025, .5, 0xd0dcc0, false);
+    box(staticGroup, 0, -.5, centerZ, plan.hallway, .8, depth, 0x0c141b);
+    tiled(box(staticGroup, 0, -.06, centerZ, plan.hallway, .12, depth, 0x2a3a46), plan.hallway, depth, new THREE.Color(0x1b2733), new THREE.Color(0x202e3b));
+    for (const s of [-1, 1]) glow(staticGroup, s * (plan.hallway / 2 - .1), .02, centerZ, .08, .05, depth, 0x35e0ff);
+    for (let z = .3; z < plan.bottom; z += 1.6) glow(staticGroup, 0, .05, z, .1, .025, .5, 0xffd27a);
     for (const room of plan.rooms) {
       const apron = room.back + room.d < plan.bottom - 1 ? 1.4 : .55;
-      box(staticGroup, room.x, -.5, room.z + apron / 2, room.w, .8, room.d + apron, 0x233b44);
-      box(staticGroup, room.x, -.06, room.z + apron / 2, room.w, .12, room.d + apron, 0x536763);
-      const floor = room.index % 2 ? 0xb8ad98 : 0xc4b395;
-      box(staticGroup, room.x, .015, room.z, room.w, .1, room.d, floor);
+      box(staticGroup, room.x, -.5, room.z + apron / 2, room.w, .8, room.d + apron, 0x0c141b);
+      box(staticGroup, room.x, -.06, room.z + apron / 2, room.w, .12, room.d + apron, 0x1a2530);
+      const tintA = mix(room.color, 0x141c26, .84), tintB = mix(room.color, 0x141c26, .78);
+      tiled(box(staticGroup, room.x, .015, room.z, room.w, .1, room.d, 0x888888), room.w, room.d, tintA, tintB);
       // Cutaway outer walls leave the hallway and all row aisles open.
-      box(staticGroup, room.x, .4, room.back, room.w, .8, .16, 0x435b58);
-      box(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .3, room.z, .16, .6, room.d, 0x435b58);
-      box(staticGroup, room.x, .11, room.back + .14, room.w - .3, .05, .09, room.color);
+      box(staticGroup, room.x, .55, room.back, room.w, 1.1, .16, 0x1e2b3a);
+      glow(staticGroup, room.x, .78, room.back + .09, room.w - 1.6, .26, .03, mix(room.color, 0xffffff, .25).getHex());
+      box(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .3, room.z, .16, .6, room.d, 0x1e2b3a);
+      glow(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .62, room.z, .18, .05, room.d, room.color);
+      glow(staticGroup, room.x, .11, room.back + .14, room.w - .3, .05, .09, room.color);
       sign(room.title, room.x, room.back + .25, room.color);
       for (let row = 0; row < Math.ceil(room.slots.size / 3); row++) {
         box(staticGroup, room.x, .077, room.back + 4.5 + row * 3.6, room.w - .4, .015, .045, 0xa89b81, false);
       }
       plant(room.x + Math.sign(room.x) * 4.8, room.back + .85);
+      roomDetails(room);
     }
     const entrance = companyEntrance(plan);
-    box(staticGroup, entrance.x, .11, entrance.z - .25, 1.9, .04, .5, 0x80b19c);
-    for (const side of [-1, 1]) box(staticGroup, side * .24, .14, entrance.z - .25, .1, .02, .32, 0xe6edcb, false);
+    glow(staticGroup, entrance.x, .11, entrance.z - .25, 1.9, .04, .5, 0x3fe0b4);
+    for (const side of [-1, 1]) glow(staticGroup, side * .24, .14, entrance.z - .25, .1, .02, .32, 0xffffff);
   }
 
   // The first grid cell contains the control desk and a compact rest corner.
   const television = new THREE.Group(); television.position.set(3.2, 0, 0); scene.add(television);
-  box(television, 0, .51, 0, 2.4, 1.02, .8, 0x62766c);
-  box(television, 0, 1.57, 0, 2.25, 1.38, .18, 0x243b45);
-  box(television, 0, 1.58, .105, 2.03, 1.14, .025, 0x6d9b9b);
+  box(television, 0, .51, 0, 2.4, 1.02, .8, 0x2b3646);
+  box(television, 0, 1.57, 0, 2.25, 1.38, .18, 0x10161e);
+  glow(television, 0, 1.58, .105, 2.03, 1.14, .025, 0x1b6f80);
   const tvPixels = [];
   for (let i = 0; i < 10; i++) {
     const x = -.81 + (i % 5) * .4, y = 1.32 + Math.floor(i / 5) * .43;
-    const pixel = box(television, x, y, .13, .26, .24, .018, i % 3 ? 0xb9d0ae : 0xe0c185, false);
+    const pixel = box(television, x, y, .13, .26, .24, .018, i % 3 ? 0x5dffd0 : 0xffd27a, false); pixel.material = mat(i % 3 ? 0x5dffd0 : 0xffd27a, true);
     tvPixels.push({ pixel, x });
   }
   let lastTVBeat = -1;
@@ -228,7 +275,7 @@ function startOffice() {
   let reduced = media.matches;
   const statusNames = { working: '工作中', waiting: '等待中', completed: '已完成', stopped: '已停止', error: '需要关注' };
   const roleNames = { coordinator: '协调者', worker: '执行者', verifier: '复核者' };
-  const colorByStatus = { working: 0x7ed8ba, waiting: 0xaabed0, completed: 0xe9cb75, stopped: 0x87929b, error: 0xf19183 };
+  const colorByStatus = { working: 0x4dffc4, waiting: 0x9db8ff, completed: 0xffd666, stopped: 0x7b8794, error: 0xff6b5f };
   const hash = (value) => { let h = 2166136261; for (const c of String(value)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
   const isDormant = (m) => !m.isRoot && ['completed', 'stopped'].includes(m.status);
   const rootIdle = (m) => !!m.isRoot && ['waiting', 'completed', 'stopped'].includes(m.status);
@@ -236,24 +283,29 @@ function startOffice() {
 
   function desk(color) {
     const g = new THREE.Group();
-    box(g, 0, .75, 0, 1.5, .14, .83, 0xd6b88f);
-    box(g, -.58, .37, 0, .09, .73, .6, 0x52625e); box(g, .58, .37, 0, .09, .73, .6, 0x52625e);
-    box(g, 0, 1.16, .18, .92, .66, .09, 0x283b43);
+    box(g, 0, .75, 0, 1.5, .14, .83, 0xc99a68);
+    box(g, 0, .83, -.02, 1.44, .02, .77, 0xe0b583, false);
+    box(g, -.58, .37, 0, .09, .73, .6, 0x2b3544); box(g, .58, .37, 0, .09, .73, .6, 0x2b3544);
+    box(g, 0, 1.16, .18, .92, .66, .09, 0x10161e);
     const screen = box(g, 0, 1.17, .121, .78, .49, .023, color, false); screen.material = mat(color, true);
-    box(g, 0, .9, .19, .07, .25, .07, 0x465957);
-    box(g, 0, .83, -.3, .63, .035, .21, 0x536c6c);
-    box(g, .53, .83, -.28, .1, .055, .14, 0x536c6c);
+    box(g, 0, .9, .19, .07, .25, .07, 0x2b3544);
+    box(g, 0, .86, -.3, .63, .035, .21, 0x1c2430);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) box(g, -.24 + i * .16, .88, -.35 + j * .08, .12, .015, .06, 0x39465a, false);
+    box(g, .5, .9, .1, .3, .03, .22, 0xfff3d0, false);
+    box(g, -.4, .93, -.05, .05, .2, .05, 0x2b3544); glow(g, -.4, 1.06, -.05, .14, .05, .14, 0xfff0b0);
+    glow(g, .53, .86, -.28, .1, .045, .14, 0xff7fa6);
+    box(g, -.6, .9, .1, .16, .16, .16, 0xf2f2f2); box(g, -.6, .99, .1, .12, .02, .12, 0x6b4a32);
     for (let i = 0; i < 3; i++) box(g, -.27 + i * .12, 1.28 - i * .085, .102, .23 + i * .12, .023, .008, 0xdae9d1, false);
-    box(g, 0, .43, -.86, .65, .13, .59, 0x567777);
-    box(g, 0, .67, -1.13, .66, .48, .1, 0x567777);
-    cylinder(g, 0, .22, -.86, .08, .35, 0x344a4d);
-    box(g, 0, .08, -.86, .7, .07, .08, 0x344a4d);
+    box(g, 0, .43, -.86, .65, .13, .59, 0x3a4d7a);
+    box(g, 0, .67, -1.13, .66, .48, .1, 0x4b62a0);
+    cylinder(g, 0, .22, -.86, .08, .35, 0x1b2230);
+    box(g, 0, .08, -.86, .7, .07, .08, 0x1b2230);
     return g;
   }
   function officeChair() {
     const g = new THREE.Group();
-    box(g, 0, .43, 0, .82, .13, .72, 0x967e6b);
-    box(g, 0, .78, .35, .84, .65, .14, 0xb2937a);
+    box(g, 0, .43, 0, .82, .13, .72, 0x3a4d7a);
+    box(g, 0, .78, .35, .84, .65, .14, 0x4b62a0);
     for (const side of [-1, 1]) {
       // Armless sides allow a seated person to step out into the row aisle.
       box(g, side * .3, .21, .23, .09, .43, .09, 0x435a59);
@@ -263,9 +315,10 @@ function startOffice() {
   }
   function executiveDesk() {
     const g = new THREE.Group(); g.userData.kind = 'executive-desk';
-    box(g, 0, 1.02, 0, 3.1, .2, 1.25, 0x826448);
-    box(g, 0, .53, .48, 2.9, .9, .16, 0x4f665a);
-    for (const side of [-1, 1]) box(g, side * 1.12, .51, 0, .58, .94, 1.08, 0x665640);
+    box(g, 0, 1.02, 0, 3.1, .2, 1.25, 0x5a3b2a);
+    glow(g, 0, 1.125, 0, 3.1, .02, 1.25, 0xe8b64c);
+    box(g, 0, .53, .48, 2.9, .9, .16, 0x3a2a22);
+    for (const side of [-1, 1]) box(g, side * 1.12, .51, 0, .58, .94, 1.08, 0x472f24);
     box(g, -.5, 1.42, .17, .9, .57, .12, 0x233e46); box(g, -.5, 1.18, .17, .12, .3, .12, 0x526d70);
     box(g, -.5, 1.14, -.33, .75, .035, .23, 0xb5b9a1);
     const phone = new THREE.Group(); phone.position.set(.8, 1.17, -.13); g.add(phone); phone.userData.kind = 'desk-phone';
@@ -573,19 +626,28 @@ function startOffice() {
   function makeActor(member) {
     const seed = hash(member.id);
     const role = member.isRoot || member.role === 'coordinator' ? 'coordinator' : member.role || 'worker';
-    const jacket = role === 'coordinator' ? 0x67b7ac : role === 'verifier' ? 0xd0b66b : [0x8a8acc, 0x759ab8, 0xa18abd][seed % 3];
+    const jacket = role === 'coordinator' ? 0x20c9a6 : role === 'verifier' ? 0xffb347 : [0x7a7cff, 0x45a8ff, 0xc17bff][seed % 3];
     const skin = [0xf0c8a0, 0xd9a277, 0xb67d5b, 0xe7b990, 0x8e624c][(seed >>> 3) % 5];
     const hair = [0x3c3732, 0x6b4b36, 0xc49b63, 0x283c42, 0x806153][(seed >>> 7) % 5];
     const group = new THREE.Group(); actorGroup.add(group);
     const body = new THREE.Group(); group.add(body);
     box(body, 0, .77, 0, .49, .57, .29, jacket);
-    box(body, 0, .75, -.153, .065, .46, .022, 0xdde1cd);
+        box(body, 0, .75, -.153, .065, .46, .022, 0xdde1cd);
+    box(body, 0, .98, -.15, .26, .07, .04, 0xffffff);
+    if (role === 'coordinator') box(body, 0, .82, -.16, .07, .34, .02, 0xd23c4e);
+    box(body, 0, .5, 0, .51, .07, .31, 0x1a1f2b); box(body, 0, .5, -.16, .08, .06, .02, 0xd9c27a, false);
+    box(body, .13, .85, -.165, .12, .17, .015, 0xffffff, false); box(body, .13, .91, -.172, .1, .05, .01, role === 'verifier' ? 0xffb347 : 0x45b6ff, false);
     box(body, 0, 1.08, 0, .14, .14, .16, skin);
     const head = new THREE.Group(); head.position.set(0, 1.32, 0); body.add(head);
     box(head, 0, 0, 0, .48, .47, .41, skin);
     box(head, 0, .25, .025, .53, .15, .46, hair);
     box(head, -.23, .09, .08, .08, .29, .35, hair);
     if (seed % 2) box(head, .23, .11, .12, .09, .25, .25, hair);
+        box(head, -.255, -.02, 0, .05, .12, .1, skin); box(head, .255, -.02, 0, .05, .12, .1, skin);
+    const hairStyle = (seed >>> 11) % 3;
+    if (hairStyle === 1) { box(head, 0, -.08, .2, .52, .55, .1, hair); box(head, -.27, -.1, .08, .06, .4, .3, hair); box(head, .27, -.1, .08, .06, .4, .3, hair); }
+    else if (hairStyle === 2) { box(head, 0, .4, .02, .22, .16, .22, hair); box(head, 0, .24, .2, .5, .2, .12, hair); }
+    else box(head, 0, .12, .22, .5, .38, .06, hair);
     box(head, -.115, .015, -.214, .058, .061, .021, 0x253437, false);
     box(head, .115, .015, -.214, .058, .061, .021, 0x253437, false);
     box(head, 0, -.115, -.216, .12, .027, .02, 0xb66f60, false);
@@ -613,10 +675,10 @@ function startOffice() {
     });
     const legs = [-1, 1].map((side) => {
       const pivot = new THREE.Group(); pivot.position.set(side * .135, .51, 0); body.add(pivot);
-      box(pivot, 0, -.13, 0, .19, .27, .23, 0x354858);
+      box(pivot, 0, -.13, 0, .19, .27, .23, 0x27324a);
       const knee = new THREE.Group(); knee.position.y = -.27; pivot.add(knee); knees.push(knee);
-      shins.push(box(knee, 0, -.09, 0, .18, .2, .22, 0x354858));
-      feet.push(box(knee, 0, -.2, -.045, .22, .12, .33, 0x263b44)); return pivot;
+      shins.push(box(knee, 0, -.09, 0, .18, .2, .22, 0x27324a));
+      feet.push(box(knee, 0, -.2, -.045, .22, .12, .33, 0xf2f2f2)); return pivot;
     });
     const cup = new THREE.Group(); cup.position.set(0, -.27, -.11); elbows[1].add(cup); cup.visible = false;
     const documentFolder = new THREE.Group(); documentFolder.position.set(0, -.25, -.13); elbows[0].add(documentFolder); documentFolder.visible = false;
@@ -697,6 +759,13 @@ function startOffice() {
     const note = document.getElementById('officeEmployment');
     const text = arriving || departingActors.size ? `${arriving} 位新同事入职中 · ${departingActors.size} 位成员离职中` : `本次招聘 ${stage.dataset.recruitmentCount} 位 · 已离场 ${stage.dataset.departureCount} 位`;
     if (note && note.textContent !== text) note.textContent = text;
+  }
+  function deselectMember() {
+    if (selectedId == null) return;
+    selectedId = null;
+    actors.forEach(a => { a.select.visible = false; a.label.classList.remove('selected'); });
+    needsFrame = true; if (paused) renderOnce();
+    window.dispatchEvent(new CustomEvent('swarm-select-member', { detail: { id: null } }));
   }
   function selectMember(id, focus) {
     const actor = actors.get(id); if (!actor) return;
@@ -859,13 +928,17 @@ function startOffice() {
     }
     actor.sleepBlend = reduced || paused ? Number(sleeping) : THREE.MathUtils.damp(actor.sleepBlend, Number(sleeping), 9, dt);
     const sleep = actor.sleepBlend;
-    actor.body.rotation.x = -.78 * sleep;
-    actor.head.rotation.x = -.32 * sleep;
-    actor.body.position.x = 0; actor.body.position.y -= .08 * sleep; actor.body.position.z = -.12 * sleep;
+    // Lean forward around the hip (not the floor origin) so the torso never sinks into the chair or desk edge.
+    const lean = .84 * sleep;
+    actor.body.rotation.x = -lean;
+    actor.head.rotation.x = -.1 * sleep; actor.head.rotation.z = .3 * sleep * (actor.seed % 2 ? 1 : -1);
+    actor.body.position.x = 0;
+    actor.body.position.y = actor.body.position.y * (1 - sleep) + (.5 * (1 - Math.cos(lean)) + .03 * sleep);
+    actor.body.position.z = .5 * Math.sin(lean) + .1 * sleep;
     actor.legs.forEach(l => { l.rotation.x = THREE.MathUtils.lerp(l.rotation.x, Math.PI / 2, sleep); }); actor.knees.forEach(l => { l.rotation.x = THREE.MathUtils.lerp(l.rotation.x, -Math.PI / 2, sleep); });
     if (sleep > .01) {
-      actor.arms.forEach(a => { a.rotation.x = THREE.MathUtils.lerp(a.rotation.x, 1.35, sleep); });
-      actor.elbows.forEach(a => { a.rotation.x = THREE.MathUtils.lerp(a.rotation.x, .8, sleep); });
+      actor.arms.forEach(a => { a.rotation.x = THREE.MathUtils.lerp(a.rotation.x, 2.41, sleep); });
+      actor.elbows.forEach(a => { a.rotation.x = THREE.MathUtils.lerp(a.rotation.x, .12, sleep); });
       actor.shins.forEach(l => { l.position.y = -.2; l.scale.y = .42; }); actor.feet.forEach(l => { l.position.y = -.42; });
       if (!reduced && !paused) actor.body.position.y += Math.sin(t * 1.4) * .008 * sleep;
       actor.cup.visible = false;
@@ -1125,7 +1198,7 @@ function startOffice() {
   let pointerDown = null;
   renderer.domElement.addEventListener('pointerdown', e => { pointerDown = { x: e.clientX, y: e.clientY }; });
   renderer.domElement.addEventListener('pointerup', e => {
-    if (pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) < 6) { const id = pick(e); if (id) selectMember(id, false); }
+    if (pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) < 6) { const id = pick(e); if (id) selectMember(id, false); else deselectMember(); }
     pointerDown = null;
   });
   renderer.domElement.addEventListener('pointermove', e => { hoveredId = pick(e); renderer.domElement.style.cursor = hoveredId ? 'pointer' : 'grab'; needsFrame = true; });
@@ -1144,7 +1217,13 @@ function startOffice() {
     if (event.key === 'Home' || event.key === '0') { event.preventDefault(); home(); }
     else if (event.key === '+' || event.key === '=') document.getElementById('officeZoomIn')?.click();
     else if (event.key === '-') document.getElementById('officeZoomOut')?.click();
-    else if (event.key === 'Escape') { selectedId = null; actors.forEach(a => { a.select.visible = false; a.label.classList.remove('selected'); }); }
+    else if (event.key === 'Escape') deselectMember();
+  });
+  // Clicking anywhere outside the stage, name labels or detail card releases the selection.
+  document.addEventListener('pointerdown', e => {
+    if (selectedId == null) return;
+    if (e.target.closest?.('#officeStage, .office-person-label, #officeDetail, #sideMembers, .office-controls, dialog')) return;
+    deselectMember();
   });
   window.addEventListener('swarm-state', event => syncState(event.detail));
   window.addEventListener('swarm-focus', event => { if (event.detail?.id != null) selectMember(String(event.detail.id), true); });
