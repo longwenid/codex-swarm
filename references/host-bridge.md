@@ -39,7 +39,7 @@ store('swarm_bridge_config', {
 
 - 桥的 `wait --timeout 4`、helper 内最多每 0.5 秒的检查和看板刷新，都是已运行程序的机械循环；保留的 `functions.exec` cell 继续执行时无需模型逐次恢复。
 - `swarm_dispatch.py wait` 自身超时上限为 10 秒，这是队列 helper 的实现限制，不是原生 `collaboration.wait_agent` 的上限。
-- 主会话仍按[按事件等待](../SKILL.md#3-派发与等待)原生阻塞等待，不能每次 helper 或原生等待超时就读进度或汇报。
+- 主会话仍按[按事件等待](../SKILL.md#3-派发与等待)原生阻塞等待；等待超时后怎么做以该处规则为准，这里不再另写一份。
 - 桥只服务明确请求的交接提及，不把 checkpoint 转成唤醒；没有明确保留 cell 时不能称它在线。
 
 ## 运行期间的更新

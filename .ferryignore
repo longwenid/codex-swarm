@@ -96,3 +96,9 @@
 !/references/hq-office.md
 !/references/hq-stages.md
 !/tests/test_docs.py
+!/agents/zcode/
+!/agents/zcode/swarm-executor.md
+!/agents/zcode/swarm-reviewer.md
+!/scripts/swarm_materials.py
+!/tests/test_swarm_materials.py
+!/docs/releases/v1.6.0.md
