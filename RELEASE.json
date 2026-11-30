@@ -1,6 +1,6 @@
 {
   "name": "swarm-factory",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "channel": "stable",
   "released": "2026-12-01",
   "runtime": {

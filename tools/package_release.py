@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE_FILES = (
     'PUBLISHING.md', 'LICENSE.example', 'THIRD_PARTY_NOTICES.md',
     'docs/releases/v1.1.0.md', 'docs/releases/v1.2.0.md', 'docs/releases/v1.3.0.md', 'docs/releases/v1.3.1.md', 'docs/releases/v1.4.0.md', 'docs/releases/v1.4.1.md', 'docs/releases/v1.4.2.md', 'docs/releases/v1.4.3.md', 'docs/releases/v1.4.4.md', 'docs/releases/v1.4.5.md', 'docs/releases/v1.4.6.md', 'references/solo-mode.md', 'docs/releases/v1.5.0.md', 'docs/releases/v1.5.1.md', 'docs/releases/v1.5.2.md', 'references/host-adapters.md',
-    'docs/releases/v1.5.3.md', 'docs/releases/v1.6.0.md',
+    'docs/releases/v1.5.3.md', 'docs/releases/v1.6.0.md', 'docs/releases/v1.6.1.md',
     'references/event-protocol.md', 'scripts/swarm_events.py', 'tests/test_events_source.py', 'tests/test_delta_push.py', 'tests/hq-delta.cjs', 'tests/test_zcode_usage.py', 'docs/changelog-archive.md', '.ferryignore',
     'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
     'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs',
@@ -33,7 +33,7 @@ RELEASE_FILES = (
     'references/bus-handoff.md', 'references/long-tasks.md', 'references/lifecycle.md',
     'references/batch-scripts.md', 'references/batch-review.md', 'references/natural-batches.md',
     'references/nested-handoff.md', 'references/host-bridge.md', 'references/hq-office.md',
-    'references/hq-stages.md', 'tests/test_docs.py',
+    'references/hq-stages.md', 'tests/test_docs.py', 'references/reading-scope.md',
     'agents/zcode/swarm-executor.md', 'agents/zcode/swarm-reviewer.md',
     'scripts/swarm_materials.py', 'tests/test_swarm_materials.py',
 )

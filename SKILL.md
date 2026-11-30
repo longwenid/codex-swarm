@@ -2,7 +2,7 @@
 name: swarm
 description: 让任何大模型或 agent 宿主用子 agent 分工并行、共享进度和独立复核。用户调用 swarm、要求 swarm 模式、蜂群协作，或要求打开 swarm 看板时使用。
 metadata:
-  version: "1.6.0"
+  version: "1.6.1"
 ---
 
 # Swarm
@@ -45,7 +45,7 @@ metadata:
 | 场景 | 文件 |
 | --- | --- |
 | 接入一个新的宿主或模型、安装 ZCode 成员档案 | [宿主适配](references/host-adapters.md) · [成员档案](references/host-adapters.md#成员档案) |
-| 声明读取范围、切片与清单外检索 | [读取范围与切片](references/task-planning.md#读取范围与切片) |
+| 声明读取范围、切片与清单外检索 | [读取范围与切片](references/reading-scope.md) |
 | 非 Codex 宿主上报进度 | [事件协议](references/event-protocol.md) |
 | 宿主没有子 agent 能力 | [单会话模式](references/solo-mode.md) |
 | 选用哪种交接方式 | [交接决策表](references/shared-board.md#选哪种交接方式) |

@@ -6,7 +6,7 @@ A host-agnostic skill for coordinating subagents on work that benefits from clea
 
 Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.6.0 · 2026-12-01.** Reading scopes of executors are now data: `reads` declares paths and line ranges, `swarm_materials.py` slices them before dispatch, and anything outside the list goes through a bounded, logged search channel. The rules that bind members (batch independent reads, keep echoes short, write reports section by section, reply after saving) are pre-filled in the task packet, because members never read the skill docs. ZCode member profiles (`swarm-executor`, `swarm-reviewer`) cut the tool and skill-listing overhead every request carries, and coordinators re-wait after a timeout without re-reading progress. Token savings have yet to be measured in a live session. [Release notes](docs/releases/v1.6.0.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.6.1 · 2026-12-01.** Documentation only: the reading-scope rules (`reads`, slicing, bounded search, reviewer and coordinator boundaries) moved from the task-planning guide into their own reference, so every file stays readable in one pass; behavior is that of 1.6.0. [Release notes](docs/releases/v1.6.1.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 

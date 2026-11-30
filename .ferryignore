@@ -102,3 +102,5 @@
 !/scripts/swarm_materials.py
 !/tests/test_swarm_materials.py
 !/docs/releases/v1.6.0.md
+!/references/reading-scope.md
+!/docs/releases/v1.6.1.md
