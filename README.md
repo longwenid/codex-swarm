@@ -2,13 +2,13 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**1.4.0 · 2026-11-29**
+**1.4.2 · 2026-11-30**
 
 A **Codex native multi-agent collaboration skill**, inspired by Gemini Swarm and adapted to Codex's own subagent, messaging and waiting tools. It turns a larger task into clear assignments, file-based handoffs and independent review, with a lightweight main chat coordinating the work.
 
 This independent adaptation runs actual work through Codex native agents, without calling Gemini or Antigravity. **Swarm HQ**, the local pixel office dashboard, is a companion view.
 
-**New in 1.4.0** — the dashboard now starts together with the requirement and opens as soon as the service is ready, before being asked; an existing matching service is reused first. [Release notes and validation scope](docs/releases/v1.4.0.md)
+**New in 1.4.2** — separate business deliverables from supporting tool development, align evidence formats before parallel work, scope rechecks to actual impacts, and weigh context costs when reusing members. **Token savings have not yet been measured.** [Release notes and validation scope](docs/releases/v1.4.2.md)
 
 ## What it helps with
 

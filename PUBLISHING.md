@@ -34,7 +34,7 @@ The local `.gitignore` excludes runtime/evidence directories and distribution ou
 
 源码检查通过后仍应确认待提交文件。不要提交运行记录、个人配置、会话资料、密钥或令牌；链接中的用户名/仓库名由你自行填写，凭据交由 Git 的正常认证方式处理。
 
-Run `python3 tools/package_release.py` to build the stable distribution at `dist/swarm-factory-1.3.1.zip`, along with its SHA-256 checksum and per-file manifest. To prepare a GitHub source handoff, use `python3 tools/package_release.py --source`, which produces `dist/swarm-factory-1.3.1-github-source.zip` from the same release allowlist. Keep older release artifacts.
+Run `python3 tools/package_release.py` to build the stable distribution at `dist/swarm-factory-1.4.2.zip`, along with its SHA-256 checksum and per-file manifest. To prepare a GitHub source handoff, use `python3 tools/package_release.py --source`, which produces `dist/swarm-factory-1.4.2-github-source.zip` from the same release allowlist. Keep older release artifacts.
 
 运行上述打包命令可生成带 SHA-256 和逐文件清单的源码交接包，旧版本产物保留。Ferry 发布应使用从同一已验证白名单复制出的隔离源码目录，额外保留 `.ferryignore`；在隔离目录执行 `ferry skill lint` 后再发布，身份保持现有 `swarm`。不要从含运行数据的工作目录直接发布，也不要借发布覆盖正在使用的安装或迁移活任务。
 
@@ -80,7 +80,7 @@ git diff --cached --name-only
 Review the staged file list before continuing. Confirm the chosen `LICENSE` is present, placeholders are resolved and private/generated files are absent. Then:
 
 ```sh
-git commit -m "Release Swarm Factory 1.3.1"
+git commit -m "Release Swarm Factory 1.4.2"
 git remote add origin 'https://github.com/<owner>/<repo>.git'
 git push -u origin main
 ```
@@ -92,10 +92,10 @@ Git will use the authentication configured on that computer. If Git rejects the 
 After the checked source is committed and pushed:
 
 ```sh
-git tag -a v1.3.1 -m "Swarm Factory 1.3.1"
-git push origin v1.3.1
+git tag -a v1.4.2 -m "Swarm Factory 1.4.2"
+git push origin v1.4.2
 ```
 
-In the GitHub repository, create a release from `v1.3.1`, title it **Swarm Factory v1.3.1**, and use [docs/releases/v1.3.1.md](docs/releases/v1.3.1.md) as the English/Chinese release description. Confirm the chosen license is recorded before publishing. The GitHub-generated source downloads will represent the tagged commit; they are separate from any local handoff ZIP.
+In the GitHub repository, create a release from `v1.4.2`, title it **Swarm Factory v1.4.2**, and use [docs/releases/v1.4.2.md](docs/releases/v1.4.2.md) as the English/Chinese release description. Confirm the chosen license is recorded before publishing. The GitHub-generated source downloads will represent the tagged commit; they are separate from any local handoff ZIP.
 
-在仓库页面基于 `v1.3.1` 创建 Release，标题使用 **Swarm Factory v1.3.1**，正文可复制上述中英文发布说明。发布前确认许可已明确。此流程由你在另一台电脑完成，这里不代为登录或上传。
+在仓库页面基于 `v1.4.2` 创建 Release，标题使用 **Swarm Factory v1.4.2**，正文可复制上述中英文发布说明。发布前确认许可已明确。此流程由你在另一台电脑完成，这里不代为登录或上传。
