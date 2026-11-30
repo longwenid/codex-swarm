@@ -29,6 +29,9 @@ MAX_JOURNAL_READ = 8 * 1024 * 1024
 MAX_RECENT = 2000
 STATES = {'queued', 'dispatched', 'received', 'error'}
 MAX_NATIVE_LEASE = 120
+BRIDGE_COALESCE_SECONDS = 6
+BRIDGE_NOTICE_RESULTS = ('accepted', 'unknown', 'error')
+MAX_NOTICE_ATTEMPTS = 3
 MENTION = re.compile(r'(?<![\w@])@([\w/][\w./:-]*)', re.UNICODE)
 SENSITIVE = re.compile(r'(^\.env(?:\.|$)|^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|(?:credential|secret|password|token)|\.(?:pem|key|p12|pfx|keystore)$)', re.I)
 NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)  # symlink-open guard; absent on Windows
@@ -37,6 +40,21 @@ NONBLOCK = getattr(os, 'O_NONBLOCK', 0)  # non-blocking open flag; absent on Win
 
 def now():
     return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def _timestamp(value):
+    try:
+        return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+    except (ValueError, AttributeError, TypeError, OverflowError):
+        return 0
+
+
+def _notice_is_eligible(notice):
+    if notice is None:
+        return True
+    attempts = notice.get('attempts', 1)
+    return (notice.get('status') == 'error' and 0 < attempts < MAX_NOTICE_ATTEMPTS
+            and time.time() >= _timestamp(notice.get('at')) + 2 ** attempts)
 
 
 def string(value, label, maximum=512, empty=False):
@@ -120,6 +138,9 @@ class Bus:
             if folder.is_symlink() or not folder.resolve().is_relative_to(self.root.resolve()):
                 raise ValueError('unsafe bus directory')
         self.journal = self.root / 'events.jsonl'
+        self._roster_file = self.root / 'roster.json'
+        self._bridge_file = self.root / 'bridge.json'
+        self._notices_file = self.root / 'notifications.json'
 
     @contextmanager
     def _lock(self):
@@ -169,6 +190,57 @@ class Bus:
         if not path.exists():
             raise ValueError('unknown event id')
         return self._overlay(self._read_json(path))
+
+    @staticmethod
+    def _read_optional_json(path):
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    @classmethod
+    def _read_object(cls, path):
+        value = cls._read_optional_json(path)
+        return value if isinstance(value, dict) else {}
+
+    @property
+    def dashboard_members_file(self):
+        return self.root / 'dashboard-members.json'
+
+    def read_dashboard_members(self):
+        """Prefer scoped settings and retain the last matching legacy settings."""
+        legacy = self.workspace / 'work' / 'swarm' / 'dashboard-members.json'
+        saved = self.root / 'dashboard-members.legacy.json'
+
+        def read(path):
+            data = self._read_object(path)
+            return data if data.get('threadId') == self.thread_id else None
+
+        with self._lock():
+            current = read(self.dashboard_members_file)
+            if current is not None:
+                return current
+            last = read(saved)
+            current = read(legacy)
+            if current is not None and current != last:
+                self._atomic(saved, current)
+            return current or last or {}
+
+    def update_roster(self, roster):
+        with self._lock():
+            if self._read_optional_json(self._roster_file) != roster:
+                self._atomic(self._roster_file, roster)
+
+    def read_handoff_file(self, ident, attachment_index=None):
+        """Read the note or a numbered attachment from its own handoff directory."""
+        if attachment_index is not None and (type(attachment_index) is not int or attachment_index < 0):
+            raise ValueError('invalid attachment index')
+        event = self._load(ident)
+        path = Path(event['submissionPath'] if attachment_index is None
+                    else event['attachments'][attachment_index]['path'])
+        if not path.resolve().is_relative_to(self.root / 'artifacts' / ident) or path.is_symlink():
+            raise ValueError('invalid handoff file')
+        return path.read_bytes()
 
     def _attachment(self, raw):
         if not isinstance(raw, (str, os.PathLike)):
@@ -427,11 +499,10 @@ class Bus:
     def pending_wakes(self, include_claimed=True, *, include_text=True, event_ids=None):
         pending = []
         with self._lock(), self._pending_index() as db:
-            roster_file = self.root / 'roster.json'
             members = None
-            if roster_file.exists():
+            if self._roster_file.exists():
                 # Routing uses stable IDs even if a later batch reused a stage or nickname.
-                members = {m['id']: m for m in self._read_json(roster_file)}
+                members = {m['id']: m for m in self._read_json(self._roster_file)}
             self._catch_up(db)
             if event_ids is None:
                 records = db.execute('SELECT event FROM pending ORDER BY rowid')
@@ -455,6 +526,119 @@ class Bus:
                             job['text'] = row['text']
                         pending.append(job)
         return pending
+
+    def bridge_heartbeat(self):
+        """Return the heartbeat used by the dashboard, or an empty record when offline."""
+        lease = self._read_object(self._bridge_file)
+        if (lease.get('threadId') == self.thread_id and lease.get('status') == 'online'
+                and time.time() - _timestamp(lease.get('at')) < 15):
+            return lease
+        return {}
+
+    def _bridge_is_live(self, lease):
+        return (lease.get('threadId') == self.thread_id and lease.get('status') == 'online'
+                and 0 <= time.time() - _timestamp(lease.get('at')) < 15)
+
+    def poll_bridge_wakes(self, owner, wanted=None):
+        """Refresh this owner's heartbeat and return eligible wakes, or None if busy."""
+        with self._lock():
+            previous = self._read_object(self._bridge_file)
+            if (previous.get('status') == 'online'
+                    and (previous.get('owner') != owner or previous.get('threadId') != self.thread_id)
+                    and 0 <= time.time() - _timestamp(previous.get('at')) < 12):
+                return None
+            self._atomic(self._bridge_file, dict(
+                status='online', at=now(), threadId=self.thread_id, owner=owner,
+                mode='host-cell', coalesceSeconds=BRIDGE_COALESCE_SECONDS,
+                lifecycle='valid only while host cell and tool context remain active'))
+            notices = self._read_object(self._notices_file)
+        event_ids = {ident for ident, _ in wanted} if wanted is not None else None
+        return self._notifiable_wakes(notices, wanted=wanted, event_ids=event_ids)
+
+    def recheck_bridge_wakes(self, wanted):
+        """Recheck the accumulated batch against current delivery and notice records."""
+        return self._notifiable_wakes(self._read_object(self._notices_file), wanted=wanted)
+
+    def _notifiable_wakes(self, notices, *, wanted=None, event_ids=None):
+        return [
+            job for job in self.pending_wakes(include_claimed=False, include_text=False, event_ids=event_ids)
+            if (wanted is None or (job['eventId'], job['targetId']) in wanted)
+            and _notice_is_eligible(notices.get(job['eventId'] + ':' + job['targetId']))
+        ]
+
+    def reserve_bridge_wakes(self, owner, pending):
+        """Reserve still-queued wakes, or return None if the owner changed."""
+        with self._lock():
+            if self._read_object(self._bridge_file).get('owner') != owner:
+                return None
+            notices = self._read_object(self._notices_file)
+            reserved = []
+            for job in pending:
+                ident, target = job['eventId'], job['targetId']
+                key = ident + ':' + target
+                previous = notices.get(key)
+                row = self._load(ident)
+                if (_notice_is_eligible(previous) and row['delivery'][target]['status'] == 'queued'
+                        and not self.native_claim_active(row, target)):
+                    attempts = previous.get('attempts', 1) if previous else 0
+                    notices[key] = dict(status='sending', owner=owner, at=now(), attempts=attempts + 1)
+                    reserved.append(job)
+            if reserved:
+                self._atomic(self._notices_file, notices)
+            return reserved
+
+    def _notice_event(self, ident, target):
+        try:
+            event = self._load(ident)
+        except (OSError, ValueError):
+            event = None
+        if not event or target not in event.get('to', []):
+            raise ValueError('Notification target is not a real recipient')
+        return event
+
+    def retry_notice(self, ident, target):
+        with self._lock():
+            lease = self._read_object(self._bridge_file)
+            event = self._notice_event(ident, target)
+            notices = self._read_object(self._notices_file)
+            key = ident + ':' + target
+            previous = notices.get(key, {})
+            if event['delivery'][target]['status'] != 'queued':
+                raise ValueError('Only queued delivery can be retried')
+            if (self._bridge_is_live(lease) and previous.get('status') == 'sending'
+                    and previous.get('owner') == lease.get('owner')):
+                raise ValueError('A live bridge still owns this notification')
+            notices.pop(key, None)
+            self._atomic(self._notices_file, notices)
+
+    def record_notice(self, owner, ident, target, status, error='', *, reserved=False):
+        if status not in BRIDGE_NOTICE_RESULTS:
+            raise ValueError('invalid notification status')
+        with self._lock():
+            lease = self._read_object(self._bridge_file)
+            self._notice_event(ident, target)
+            notices = self._read_object(self._notices_file)
+            key = ident + ':' + target
+            previous = notices.get(key, {})
+            if reserved:
+                # A host call may return after another bridge takes over the lease.
+                if previous.get('status') != 'sending' or previous.get('owner') != owner:
+                    raise ValueError('Send reservation no longer belongs to this owner')
+            elif lease.get('owner') != owner or not self._bridge_is_live(lease):
+                raise ValueError('Only the current live bridge owner can record notifications')
+            elif previous.get('status') == 'sending' and previous.get('owner') != owner:
+                raise ValueError('Another bridge owns the send reservation')
+            attempts = previous.get('attempts', int(bool(previous)))
+            if previous.get('status') != 'sending':
+                attempts += 1  # Supports bridges that predate reserve.
+            notices[key] = dict(status=status, at=now(), attempts=attempts, error=error[:1000])
+            self._atomic(self._notices_file, notices)
+
+    def stop_bridge(self, owner):
+        with self._lock():
+            if self._read_object(self._bridge_file).get('owner') == owner:
+                self._atomic(self._bridge_file, dict(
+                    status='offline', at=now(), threadId=self.thread_id, owner=owner))
 
     def inbox(self, member=None, ident=None, after=None, before=None, limit=10, full=False):
         if not 1 <= limit <= 100:

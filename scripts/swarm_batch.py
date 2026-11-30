@@ -18,6 +18,8 @@ import tempfile
 from collections import Counter
 
 NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)  # symlink-open guard; absent on Windows
+CHECKPOINT_STATES = ('intent', 'dispatched', 'settled', 'cleared')
+TASK_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')
 
 
 def digest(data):
@@ -155,6 +157,8 @@ class Batch:
                 raise ValueError('handoff brief must be a declared frozen source')
             if handoff:
                 candidates = confined(self.run, 'candidates')
+                if any(confined(self.run, 'checkpoints').glob('*.json')):
+                    raise ValueError('batch has checkpoints; use status --brief to continue')
                 if any(p.is_symlink() or not p.is_dir() for p in candidates.rglob('*')) or (
                         any(confined(self.run, a['path']).exists() for a in spec['artifacts']) or
                         confined(self.run, 'sealed').exists() or any(confined(self.run, 'approvals').glob('*'))):
@@ -181,20 +185,29 @@ class Batch:
                     result['brief'] = brief
             return result
 
-    def inspect(self):
+    def _prepared_inputs(self):
         state_data = confined(self.run, 'prepared.json').read_bytes()
         state = parsed(state_data)
         spec, spec_sha = self.specification(state['spec_path'])
         if spec != state['spec'] or spec_sha != state['spec_sha256']:
             raise ValueError('spec changed after prepare')
         snapshots = {'preparation.json': state_data}
-        source_hashes, artifact_hashes = {}, {}
+        source_hashes = {}
         for source in spec['sources']:
             data = confined(self.workspace, source).read_bytes()
             source_hashes[source] = digest(data)
             snapshots['sources/' + source] = data
         if source_hashes != state['sources']:
             raise ValueError('protected source changed after prepare')
+        return spec, spec_sha, source_hashes, snapshots
+
+    def inspect(self):
+        return self._inspect_candidates(self._prepared_inputs())
+
+    def _inspect_candidates(self, prepared):
+        spec, spec_sha, source_hashes, source_snapshots = prepared
+        snapshots = source_snapshots.copy()
+        artifact_hashes = {}
         texts = {}
         for artifact in spec['artifacts']:
             name = artifact['path']
@@ -217,6 +230,139 @@ class Batch:
                 raise ValueError(f'declared text equivalence failed: {left} <> {right}')
         binding = {'spec_sha256': spec_sha, 'sources': source_hashes, 'artifacts': artifact_hashes}
         return binding, snapshots, spec
+
+    def _checkpoint_history(self, prepared_sha):
+        histories = {}
+        for path in confined(self.run, 'checkpoints').glob('*.json'):
+            record = parsed(confined(self.run, 'checkpoints/' + path.name).read_bytes())
+            task, number, state = record['task_id'], record['attempt'], record['state']
+            if (not TASK_ID.fullmatch(task) or type(number) is not int or number < 1
+                    or state not in CHECKPOINT_STATES or path.name != f'{task}.{number}.{state}.json'
+                    or record['schema'] != 1 or record['prepared_sha256'] != prepared_sha):
+                raise ValueError('invalid checkpoint or frozen inputs changed; use a new run directory')
+            histories.setdefault(task, {}).setdefault(number, {})[state] = record
+        return histories
+
+    def _checkpoint_evidence_matches(self, record):
+        try:
+            evidence = record['evidence']
+            return digest(confined(self.run, evidence['path']).read_bytes()) == evidence['sha256']
+        except FileNotFoundError:
+            return False
+
+    def _current_binding_id(self, prepared):
+        try:
+            binding, _, _ = self._inspect_candidates(prepared)
+        except (FileNotFoundError, ValueError):
+            return None
+        return digest(encoded(binding))
+
+    def checkpoint(self, task_id, attempt, parent_id, state, *, agent_id=None, evidence=None, binding_id=None):
+        if not TASK_ID.fullmatch(task_id) or attempt < 1:
+            raise ValueError('checkpoint requires a stable task id and a positive attempt')
+        if not parent_id.strip() or (agent_id is not None and (not agent_id.strip() or agent_id == parent_id)):
+            raise ValueError('checkpoint requires an actual parent and, when supplied, a distinct agent id')
+        if state not in CHECKPOINT_STATES:
+            raise ValueError('invalid checkpoint state')
+        if (state == 'dispatched') != (agent_id is not None):
+            raise ValueError('supply the actual agent id only for a dispatched checkpoint')
+        if (state in ('settled', 'cleared')) != (evidence is not None):
+            raise ValueError('settled and cleared checkpoints require a run-relative evidence file')
+        if binding_id is not None and (state != 'intent' or not valid_hash(binding_id)):
+            raise ValueError('supply a valid review binding id on the dispatch intent')
+
+        with self.lock():
+            prepared = self._prepared_inputs()
+            prepared_sha = digest(prepared[3]['preparation.json'])
+            history = self._checkpoint_history(prepared_sha).get(task_id, {})
+            records = history.get(attempt, {})
+            record = {'schema': 1, 'prepared_sha256': prepared_sha, 'task_id': task_id,
+                      'attempt': attempt, 'parent_id': parent_id, 'state': state}
+            if state == 'intent':
+                if binding_id is not None:
+                    record['binding_id'] = binding_id
+            else:
+                intent = records.get('intent')
+                if not intent or intent['parent_id'] != parent_id:
+                    raise ValueError('checkpoint requires an intent from the same native parent')
+                if 'binding_id' in intent:
+                    record['binding_id'] = intent['binding_id']
+                if state == 'dispatched':
+                    record['agent_id'] = agent_id
+                elif 'dispatched' in records:
+                    record['agent_id'] = records['dispatched']['agent_id']
+                if evidence is not None:
+                    data = confined(self.run, evidence).read_bytes()
+                    if not data.strip():
+                        raise ValueError('checkpoint evidence is empty')
+                    record['evidence'] = {'path': evidence, 'sha256': digest(data)}
+
+            existing = records.get(state)
+            if existing is not None:
+                if record != existing:
+                    raise ValueError('existing checkpoint differs')
+                return {'ok': True, 'idempotent': True, 'may_dispatch': False, 'record': existing}
+
+            latest = max(history, default=0)
+            if state == 'intent':
+                if confined(self.run, 'sealed').exists():
+                    raise ValueError('sealed batches cannot grant a new dispatch')
+                if attempt != latest + 1:
+                    raise ValueError('intent must use the next attempt; reconcile the existing native dispatch first')
+                if binding_id is not None:
+                    saved_binding = confined(self.run, f'review-bindings/{binding_id}.json')
+                    if (binding_id != self._current_binding_id(prepared) or not saved_binding.is_file()
+                            or digest(saved_binding.read_bytes()) != binding_id):
+                        raise ValueError('intent requires a saved binding for the current review materials')
+                if latest:
+                    prior = history[latest]
+                    cleared = prior.get('cleared')
+                    settled = prior.get('settled')
+                    stale_review = binding_id and settled and settled.get('binding_id') not in (None, binding_id)
+                    if not (cleared or stale_review) or not self._checkpoint_evidence_matches(cleared or settled):
+                        raise ValueError('prior attempt must be reconciled before another native dispatch')
+            elif attempt != latest or 'settled' in records or 'cleared' in records:
+                raise ValueError('checkpoint attempt is already closed or has been superseded')
+            elif state == 'settled':
+                if 'dispatched' not in records:
+                    raise ValueError('verify and record the actual native dispatch before settling')
+                if 'binding_id' in record and record['binding_id'] != self._current_binding_id(prepared):
+                    raise ValueError('cannot settle review against a stale binding')
+
+            path = confined(self.run, f'checkpoints/{task_id}.{attempt}.{state}.json')
+            path.parent.mkdir(exist_ok=True)
+            atomic_file(path, encoded(record))
+            return {'ok': True, 'idempotent': False, 'may_dispatch': state == 'intent', 'record': record}
+
+    def status(self):
+        if not confined(self.run, 'prepared.json').exists():
+            return {'ok': True, 'status': 'unprepared', 'tasks': []}
+        prepared = self._prepared_inputs()
+        prepared_sha = digest(prepared[3]['preparation.json'])
+        histories = self._checkpoint_history(prepared_sha)
+        tasks = []
+        for _, attempts in sorted(histories.items()):
+            records = attempts[max(attempts)]
+            if 'intent' not in records or ('settled' in records and (
+                    'cleared' in records or 'dispatched' not in records)):
+                raise ValueError('inconsistent checkpoint history')
+            tasks.append(next(records[state] for state in reversed(CHECKPOINT_STATES) if state in records))
+
+        current_binding = (self._current_binding_id(prepared)
+                           if any(task.get('binding_id') for task in tasks) else None)
+        actions = {'intent': 'verify_native', 'dispatched': 'check_native',
+                   'cleared': 'next_attempt', 'settled': 'reuse'}
+        for task in tasks:
+            action = actions[task['state']]
+            if 'evidence' in task and not self._checkpoint_evidence_matches(task):
+                action = 'verify_evidence'
+            elif action == 'reuse' and task.get('binding_id') not in (None, current_binding):
+                action = 'review_current'
+            task['next_action'] = action
+        result = {'ok': True, 'status': 'in_progress' if tasks else 'prepared',
+                  'prepared_sha256': prepared_sha, 'tasks': tasks}
+        result.update(self._seal_status(prepared))
+        return result
 
     def _save_binding(self, binding):
         data = encoded(binding)
@@ -278,57 +424,78 @@ class Batch:
             write_identical_or_new(confined(self.run, approval), encoded(entry))
             return {'ok': True, 'approval': approval}
 
+    def _seal_records(self, approvals, prepared):
+        binding, snapshots, spec = self._inspect_candidates(prepared)
+        authors = {item['author'] for item in spec['artifacts']}
+        if not approvals or len(set(approvals)) != len(approvals):
+            raise ValueError('distinct independent approval files required')
+        reviews = []
+        for name in sorted(approvals):
+            approval_path = confined(self.run, name)
+            if relative(name).parts[0] != 'approvals':
+                raise ValueError('approvals must live under approvals/')
+            raw = approval_path.read_bytes()
+            approval = parsed(raw)
+            if set(approval) != {'reviewer', 'verdict', 'binding', 'checks', 'evidence'}:
+                raise ValueError('invalid approval fields')
+            reviewer = approval['reviewer']
+            if not isinstance(reviewer, str) or not reviewer.strip() or reviewer in authors:
+                raise ValueError('reviewer must differ from every author')
+            if approval['verdict'] != 'pass' or approval['binding'] != binding:
+                raise ValueError('approval failed or is stale for current sources/artifacts')
+            if not isinstance(approval['checks'], list) or set(approval['checks']) != set(spec['required_checks']):
+                raise ValueError('complete independent semantic checks required')
+            evidence = approval['evidence']
+            if not isinstance(evidence, dict) or set(evidence) != {'path', 'sha256'}:
+                raise ValueError('approval evidence path and hash required')
+            report_name = evidence['path']
+            if relative(report_name).parts[0] != 'approvals' or report_name in approvals:
+                raise ValueError('separate full review report under approvals/ required')
+            report = confined(self.run, report_name).read_bytes()
+            if not report.strip() or digest(report) != evidence['sha256']:
+                raise ValueError('review evidence hash mismatch or empty report')
+            snapshots['evidence/' + name] = raw
+            snapshots['evidence/' + report_name] = report
+            reviews.append({'reviewer': reviewer, 'approval': 'sealed/files/evidence/' + name,
+                            'report': 'sealed/files/evidence/' + report_name})
+        manifest = {'schema': 1, 'binding': binding, 'approvals': sorted(approvals),
+                    'files': {name: digest(data) for name, data in sorted(snapshots.items())}}
+        summary = {'schema': 1, 'status': 'sealed', 'manifest': 'sealed/manifest.json',
+                   'manifest_sha256': digest(encoded(manifest)), 'reviews': reviews,
+                   'checks': list(spec['required_checks']),
+                   'artifacts': ['sealed/files/artifacts/' + a['path'] for a in spec['artifacts']]}
+        return manifest, snapshots, summary
+
+    def _seal_status(self, prepared):
+        target = confined(self.run, 'sealed')
+        receipt = confined(self.run, 'closeout.json')
+        if not target.exists():
+            if receipt.exists():
+                raise ValueError('closeout exists without a seal')
+            return {}
+        manifest = parsed(confined(target, 'manifest.json').read_bytes())
+        verified, _, summary = self._seal_records(manifest['approvals'], prepared)
+        self.verify_seal(target, verified)
+        if not receipt.exists():
+            return {'status': 'receipt_pending', 'next_action': 'seal_receipt',
+                    'approvals': verified['approvals']}
+        if receipt.read_bytes() != encoded(summary):
+            raise ValueError('closeout does not match the verified seal')
+        return {'status': 'sealed', 'receipt': 'closeout.json', 'next_action': 'reuse'}
+
     def seal(self, approvals, receipt=False):
         with self.lock():
-            binding, snapshots, spec = self.inspect()
-            authors = {item['author'] for item in spec['artifacts']}
-            if not approvals or len(set(approvals)) != len(approvals):
-                raise ValueError('distinct independent approval files required')
-            reviews = []
-            for name in sorted(approvals):
-                approval_path = confined(self.run, name)
-                if relative(name).parts[0] != 'approvals':
-                    raise ValueError('approvals must live under approvals/')
-                raw = approval_path.read_bytes()
-                approval = parsed(raw)
-                if set(approval) != {'reviewer', 'verdict', 'binding', 'checks', 'evidence'}:
-                    raise ValueError('invalid approval fields')
-                reviewer = approval['reviewer']
-                if not isinstance(reviewer, str) or not reviewer.strip() or reviewer in authors:
-                    raise ValueError('reviewer must differ from every author')
-                if approval['verdict'] != 'pass' or approval['binding'] != binding:
-                    raise ValueError('approval failed or is stale for current sources/artifacts')
-                if not isinstance(approval['checks'], list) or set(approval['checks']) != set(spec['required_checks']):
-                    raise ValueError('complete independent semantic checks required')
-                evidence = approval['evidence']
-                if not isinstance(evidence, dict) or set(evidence) != {'path', 'sha256'}:
-                    raise ValueError('approval evidence path and hash required')
-                report_name = evidence['path']
-                if relative(report_name).parts[0] != 'approvals' or report_name in approvals:
-                    raise ValueError('separate full review report under approvals/ required')
-                report = confined(self.run, report_name).read_bytes()
-                if not report.strip() or digest(report) != evidence['sha256']:
-                    raise ValueError('review evidence hash mismatch or empty report')
-                snapshots['evidence/' + name] = raw
-                snapshots['evidence/' + report_name] = report
-                reviews.append({'reviewer': reviewer, 'approval': 'sealed/files/evidence/' + name,
-                                'report': 'sealed/files/evidence/' + report_name})
-            manifest = {'schema': 1, 'binding': binding, 'approvals': sorted(approvals),
-                        'files': {name: digest(data) for name, data in sorted(snapshots.items())}}
+            manifest, snapshots, summary = self._seal_records(approvals, self._prepared_inputs())
             target = confined(self.run, 'sealed')
             existing = target.exists()
             if existing:
                 self.verify_seal(target, manifest)
             else:
-                self._publish_seal(target, manifest, snapshots, binding)
+                self._publish_seal(target, manifest, snapshots, manifest['binding'])
             result = {'ok': True, 'sealed': True, 'idempotent': existing,
-                      'manifest_sha256': digest(encoded(manifest))}
+                      'manifest_sha256': summary['manifest_sha256']}
             if receipt:
                 path = confined(self.run, 'closeout.json')
-                summary = {'schema': 1, 'status': 'sealed', 'manifest': 'sealed/manifest.json',
-                           'manifest_sha256': result['manifest_sha256'], 'reviews': reviews,
-                           'checks': list(spec['required_checks']),
-                           'artifacts': ['sealed/files/artifacts/' + a['path'] for a in spec['artifacts']]}
                 write_identical_or_new(path, encoded(summary))
                 result['receipt'] = str(path)
             return result
@@ -573,7 +740,7 @@ def context_route(log, thread_id, through=None, *, fresh_input=24000, max_reuse_
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('prepare', 'check', 'review-input', 'approve', 'seal'):
+    for name in ('prepare', 'check', 'review-input', 'approve', 'seal', 'checkpoint', 'status'):
         p = sub.add_parser(name)
         p.add_argument('--workspace', required=True)
         p.add_argument('--run-dir', required=True)
@@ -591,6 +758,16 @@ def main(argv=None):
             for flag in ('binding-id', 'reviewer', 'report', 'approval'):
                 p.add_argument('--' + flag, required=True)
             p.add_argument('--passed', nargs='+', required=True)
+        if name == 'checkpoint':
+            p.add_argument('--task-id', required=True, help='Stable task id for this batch')
+            p.add_argument('--attempt', type=int, required=True)
+            p.add_argument('--parent-id', required=True, help='Actual direct parent chat ID')
+            p.add_argument('--state', choices=CHECKPOINT_STATES, required=True)
+            p.add_argument('--agent-id', help='Actual native agent ID for a dispatched record')
+            p.add_argument('--evidence', help='Run-relative file for a settled or cleared record')
+            p.add_argument('--binding-id', help='Current review binding for a review dispatch intent')
+        if name == 'status':
+            p.add_argument('--brief', action='store_true', required=True, help='Read the compact resume summary')
     p = sub.add_parser('context-route')
     p.add_argument('--log', required=True)
     p.add_argument('--thread-id', required=True)
@@ -620,8 +797,14 @@ def main(argv=None):
                 result = batch.review_input()
             elif args.command == 'approve':
                 result = batch.approve(args.binding_id, args.reviewer, args.passed, args.report, args.approval)
-            else:
+            elif args.command == 'seal':
                 result = batch.seal(args.approval, args.receipt)
+            elif args.command == 'checkpoint':
+                result = batch.checkpoint(args.task_id, args.attempt, args.parent_id, args.state,
+                                          agent_id=args.agent_id, evidence=args.evidence,
+                                          binding_id=args.binding_id)
+            else:
+                result = batch.status()
         print(json.dumps(result, ensure_ascii=False, sort_keys=args.command != 'review-input'))
         return 0 if result['ok'] else 2
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
