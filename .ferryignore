@@ -17,7 +17,7 @@
 !/assets/vendor/three/addons/controls/
 !/.gitignore
 !/CHANGELOG.md
-!/LICENSE.example
+!/LICENSE
 !/PUBLISHING.md
 !/README.md
 !/README.zh-CN.md
@@ -43,6 +43,7 @@
 !/docs/releases/v1.4.0.md
 !/docs/releases/v1.4.1.md
 !/docs/releases/v1.4.2.md
+!/docs/releases/v1.4.3.md
 !/factory.py
 !/references/dashboard.md
 !/references/host-wake-bridge.js

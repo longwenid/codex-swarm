@@ -2,7 +2,7 @@
 name: swarm
 description: 使用 Codex 原生子 agent 分工并行、共享进度和独立复核。用户调用 $swarm、要求 swarm 模式或蜂群协作，或要求打开 swarm 看板时使用。
 metadata:
-  version: "1.4.2"
+  version: "1.4.3"
 ---
 
 # Codex Swarm

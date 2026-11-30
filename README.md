@@ -6,7 +6,7 @@ A skill for coordinating Codex subagents on work that benefits from clear owners
 
 Inspired by the Gemini Swarm workflow and built on Codex native subagent, messaging and wait tools.
 
-**Current release · 1.4.2 · 2026-11-30.** This release clarifies ownership and acceptance criteria for project deliverables and supporting tools, aligns evidence formats before parallel work, and scopes rechecks to the changes. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.2.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.4.3 · 2026-11-30.** The project is now distributed under the **Apache License 2.0**, replacing the pending-license candidate. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.3.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
@@ -83,4 +83,4 @@ node tests/office-layout.mjs
 
 The checks cover packaging, batch consistency, stage assignment and office geometry. The publishing guide covers optional browser checks, packaging and release steps. [Publishing guide](PUBLISHING.md)
 
-A project license is still pending. The bundled **Three.js 0.187.0** is distributed under its MIT license. [Third-party notices](THIRD_PARTY_NOTICES.md)
+This project is distributed under the **Apache License 2.0** (see [LICENSE](LICENSE)). The bundled **Three.js 0.187.0** is distributed under its MIT license. [Third-party notices](THIRD_PARTY_NOTICES.md)

@@ -6,7 +6,7 @@
 
 协作设计以 Gemini Swarm 为蓝本，实际执行使用 Codex 自身的子 agent、消息和等待工具。
 
-**当前版本 · 1.4.2 · 2026-11-30。** 本版明确业务产物与辅助工具的职责及验收范围，在并行工作前对齐证据格式，并按变更影响安排复验。本版降耗效果尚未实测。[发布说明](docs/releases/v1.4.2.md) · [版本记录](CHANGELOG.md)
+**当前版本 · 1.4.3 · 2026-11-30。** 项目许可证确定为 **Apache License 2.0**，移除待定状态的候选模板。本版降耗效果尚未实测。[发布说明](docs/releases/v1.4.3.md) · [版本记录](CHANGELOG.md)
 
 ## 安装与使用
 
@@ -83,4 +83,4 @@ node tests/office-layout.mjs
 
 检查覆盖打包、批次一致性、环节归属和看板布局。可选浏览器检查、打包与发布步骤见[发布指南](PUBLISHING.md)。
 
-项目级许可证待确定。随附的 **Three.js 0.187.0** 采用 MIT 许可。[第三方说明](THIRD_PARTY_NOTICES.md)
+本项目采用 **Apache License 2.0** 发布（见 [LICENSE](LICENSE)）。随附的 **Three.js 0.187.0** 采用 MIT 许可。[第三方说明](THIRD_PARTY_NOTICES.md)

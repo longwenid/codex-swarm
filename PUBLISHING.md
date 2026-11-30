@@ -6,9 +6,9 @@ Use this guide to prepare a source handoff or publish Swarm Factory from a compu
 
 ## 1. Confirm ownership and licensing / 确认权属与许可
 
-Confirm the rights to publish the code, documentation and images, then choose a project license. To adopt MIT, fill in `<YEAR>` and `<COPYRIGHT HOLDER>` in `LICENSE.example` and rename it to `LICENSE`. For another license, use its official text. Record the selected license in the project documentation. [MIT template](https://opensource.org/license/mit)
+Confirm the rights to publish the code, documentation and images. The project is distributed under the **Apache License 2.0**; the official text ships as the `LICENSE` file. Changing the license later means replacing that file with the new official text and updating the project documentation. [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
-先确认代码、文档和图片的发布权，再选择项目许可证。若采用 MIT，填写 `LICENSE.example` 中的年份和权利人，再改名为 `LICENSE`。若采用其他许可证，使用该许可证的正式文本。选定后同步项目文档。
+先确认代码、文档和图片的发布权。项目采用 Apache License 2.0 发布，正式文本随源码提供于 `LICENSE`。今后更换许可证时，以新许可证的正式文本替换该文件并同步项目文档。
 
 Preserve the bundled Three.js MIT license and third-party notices regardless of the project license.
 

@@ -11,9 +11,9 @@
 
 ## Project license / 项目许可
 
-The project license is pending. `LICENSE.example` is a candidate MIT template. The project owner must confirm publication rights and select a license before public release. [License candidate](LICENSE.example) · [OSI MIT template](https://opensource.org/license/mit) · [Publishing guide](PUBLISHING.md)
+The project is distributed under the **Apache License 2.0**; the official text ships as the [LICENSE](LICENSE) file. Three.js remains covered by its own MIT license, bundled independently with its components.
 
-项目级许可证待确定。`LICENSE.example` 是 MIT 候选模板。公开发布前，项目所有者须确认发布权并选定许可证。Three.js 的 MIT 许可随其组件独立保留。
+项目采用 Apache License 2.0 发布，正式文本随源码提供于 [LICENSE](LICENSE) 文件。Three.js 的 MIT 许可随其组件独立保留。[发布指南](PUBLISHING.md)
 
 ## Inspiration and development tools / 设计来源与开发工具
 
