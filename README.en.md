@@ -6,7 +6,7 @@ A host-agnostic skill for coordinating subagents on work that benefits from clea
 
 Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.7.4 · 2026-12-01.** Usage is scoped to the run. Members can move between stages, and handoffs can be closed or reassigned after a recipient leaves. Swarm HQ fits the office on the first screen and lets you pan the scene and open a member’s conversation. [Release notes](docs/releases/v1.7.4.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.7.5 · 2026-12-01.** Coordinators receive a short receipt for each dispatch group. Full briefs and test logs are available by path. The HQ coordinator displays its work status, and selecting a teammate opens their conversation. [Release notes](docs/releases/v1.7.5.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
