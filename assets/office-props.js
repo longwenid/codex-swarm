@@ -4,28 +4,61 @@ export function createProps({ THREE, box, glow, cylinder, mat, mix, boxGeometry,
   function tiled(mesh, w, d, a, b) {
     const c = document.createElement('canvas'); c.width = c.height = 16; const x = c.getContext('2d');
     x.fillStyle = '#' + a.getHexString(); x.fillRect(0, 0, 16, 16); x.fillStyle = '#' + b.getHexString(); x.fillRect(0, 0, 8, 8); x.fillRect(8, 8, 8, 8);
-    x.fillStyle = '#00000030'; x.fillRect(0, 0, 16, 1); x.fillRect(0, 0, 1, 16);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(Math.max(1, Math.round(w / 1.2)), Math.max(1, Math.round(d / 1.2)));
     textTextures.push(t); const m = new THREE.MeshStandardMaterial({ map: t, roughness: .7 }); layoutMaterials.push(m); mesh.material = m; return mesh;
   }
-  function sign(text, x, z, color) {
-    const g = new THREE.Group(); g.position.set(x, .08, z); g.rotation.y = 0; staticGroup.add(g);
-    // Compact wall plaque: no freestanding frame between the camera and the people.
-    box(g, 0, 1.75, 0, 6.4, 1.1, .16, 0x0f1b24);
-    glow(g, 0, 2.33, 0, 6.5, .08, .18, color);
-    glow(g, 0, 1.17, 0, 6.5, .06, .18, color);
-    for (const s of [-1, 1]) { box(g, s * 3.1, 1.0, .02, .12, 1.0, .1, 0x2a3a4a); }
-    const canvas = document.createElement('canvas'); canvas.width = 1220; canvas.height = 180;
-    const c = canvas.getContext('2d'); c.fillStyle = '#0b1620'; c.fillRect(0, 0, 1220, 180); c.fillStyle = '#ffffff0d'; for (let y = 0; y < 180; y += 6) c.fillRect(0, y, 1220, 2);
-    c.fillStyle = '#' + new THREE.Color(color).getHexString(); c.fillRect(0, 0, 14, 180); c.fillRect(1206, 0, 14, 180);
-    let fs = 124; const label = String(text); c.textAlign = 'center'; c.textBaseline = 'middle';
-    do { c.font = `${fs}px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif`; fs -= 4; } while (c.measureText(label).width > 1100 && fs > 40);
-    c.shadowColor = '#' + new THREE.Color(color).getHexString(); c.shadowBlur = 18; c.fillStyle = '#f2fffa'; c.fillText(label, 610, 94);
-    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4; texture.minFilter = THREE.LinearFilter; textTextures.push(texture);
-    const faceMaterial = new THREE.MeshBasicMaterial({ map: texture }); layoutMaterials.push(faceMaterial);
-    const face = new THREE.Mesh(boxGeometry, faceMaterial); face.position.set(0, 1.75, .102); face.scale.set(6.1, .9, .025); g.add(face);
-    return g;
+  function sign(room, palette) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const font = size => `650 ${size}px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+    const padding = 25, maxTextWidth = 760, pixelsPerUnit = 112;
+    ctx.font = font(104);
+    const naturalWidth = ctx.measureText(room.title).width;
+    const size = naturalWidth <= maxTextWidth ? 104 : Math.max(72, Math.floor(104 * maxTextWidth / naturalWidth));
+    ctx.font = font(size);
+    const lines = [''];
+    for (const character of room.title) {
+      const i = lines.length - 1;
+      if (ctx.measureText(lines[i] + character).width <= maxTextWidth) lines[i] += character;
+      else if (i === 0) lines.push(character);
+      else {
+        const tail = Array.from(lines[i]);
+        while (ctx.measureText(tail.join('') + '…').width > maxTextWidth) tail.pop();
+        lines[i] = tail.join('') + '…';
+        break;
+      }
+    }
+    canvas.width = Math.ceil(Math.max(...lines.map(line => ctx.measureText(line).width))) + 2 * padding;
+    canvas.height = lines.length === 1 ? 144 : 176;
+    ctx.fillStyle = palette.signFace;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.font = font(size);
+    ctx.fillStyle = palette.signInk;
+    ctx.textAlign = 'center';
+    lines.forEach((line, i) => {
+      const ink = ctx.measureText(line);
+      const middle = (i + .5) * canvas.height / lines.length;
+      ctx.fillText(line, canvas.width / 2, middle + (ink.actualBoundingBoxAscent - ink.actualBoundingBoxDescent) / 2);
+    });
+
+    // Mipmaps and anisotropic filtering preserve fine strokes on a receding wall.
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.anisotropy = 8;
+    textTextures.push(texture);
+    const paint = new THREE.MeshBasicMaterial({map: texture, toneMapped: false});
+    const edge = new THREE.MeshBasicMaterial({color: palette.signEdge, toneMapped: false});
+    layoutMaterials.push(paint, edge);
+    const w = canvas.width / pixelsPerUnit, h = canvas.height / pixelsPerUnit;
+    // BoxGeometry's +Z face carries the lettering. The other five faces are solid matte paint.
+    const plaque = new THREE.Mesh(boxGeometry, [edge, edge, edge, edge, paint, edge]);
+    plaque.scale.set(w, h, .19);
+    plaque.position.set(room.x, 1.55, room.back + .12);
+    plaque.rotation.x = -.22;
+    plaque.castShadow = true;
+    staticGroup.add(plaque);
   }
   function plant(x, z) {
     box(staticGroup, x, .3, z, .6, .6, .6, 0xc2704a);
@@ -34,7 +67,7 @@ export function createProps({ THREE, box, glow, cylinder, mat, mix, boxGeometry,
     box(staticGroup, x + .15, 1.2, z, .5, .55, .48, 0x58d58a);
     box(staticGroup, x - .2, 1.35, z, .3, .4, .3, 0x8cf0a8);
   }
-  function roomDetails(room) {
+  function roomDetails(room, floorColor) {
     const side = Math.sign(room.x) || 1, bz = room.back;
     const rr = (n) => { let s = (room.index + 3) * 9301 + n * 49297; s = (s * 233280 + 1) % 233280; return s / 233280; };
     const sx = room.x - side * 4.3, sz = bz + .5;
@@ -53,9 +86,7 @@ export function createProps({ THREE, box, glow, cylinder, mat, mix, boxGeometry,
     box(staticGroup, room.x + side * 5.1, .62, bz + .11, .5, .5, .04, 0x10161e); glow(staticGroup, room.x + side * 5.1, .62, bz + .13, .08, .08, .02, 0xffffff);
     for (let row = 0; row < Math.ceil(room.seatCount / 3); row++) {
       const rz = bz + 3.2 + row * 3.6;
-      box(staticGroup, room.x, .072, rz, room.w - 1.4, .012, 2.5, mix(room.color, 0x101820, .62).getHex(), false);
-      glow(staticGroup, room.x, .08, rz - 1.27, room.w - 1.4, .008, .04, room.color);
-      glow(staticGroup, room.x, .08, rz + 1.27, room.w - 1.4, .008, .04, room.color);
+      box(staticGroup, room.x, .072, rz, room.w - 1.4, .012, 2.5, mix(room.color, floorColor, .72).getHex(), false);
     }
   }
   function desk(color) {

@@ -7,12 +7,13 @@ const path = require('node:path');
 async function exercise() {
   const browser = await chromium.launch(launchOptions);
   try {
-    const page = await browser.newPage({viewport: {width: 1280, height: 820}, hasTouch: true});
+    const page = await browser.newPage({viewport: {width: 1280, height: 820}, hasTouch: true, colorScheme: 'dark'});
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const root = {id: 'r', name: '主控', isRoot: true, role: 'coordinator', status: 'working'};
     const worker = {id: 'w', name: '👩🏽‍💻资源验证研发部', stageId: 'build', role: 'worker', status: 'working'};
-    const state = {runId: 'scene-fixture', members: [root, worker], stages: [{id: 'build', title: '实现'}], posts: [], edges: []};
+    const state = {runId: 'scene-fixture', members: [root, worker], stages: [{id: 'build', title: '实现'}], posts: [], edges: [],
+      totals: {inputTokens: 800, cachedInputTokens: 400, outputTokens: 200, totalTokens: 1000}};
     function post(id, from, to, kind) {
       return {id, from, to, kind, at: new Date().toISOString(), ...(kind === 'submission' ? {submissionPath: '/fixture/submission.md'} : {})};
     }
@@ -42,6 +43,32 @@ async function exercise() {
     const snapshot = () => stage.evaluate(el => JSON.parse(el.dataset.liveAudit));
     const push = () => page.evaluate(value => applyState(value), state);
     await page.waitForFunction(() => JSON.parse(document.querySelector('#officeStage').dataset.liveAudit || '{}').camera);
+    const day = page.getByRole('button', {name: '白天', exact: true});
+    const night = page.getByRole('button', {name: '夜间', exact: true});
+    assert.equal(await night.getAttribute('aria-pressed'), 'true');
+    await page.emulateMedia({colorScheme: 'light'});
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    await page.locator('#officePause').click();
+    const canvas = stage.locator('canvas');
+    const daylight = await canvas.screenshot();
+    await night.click();
+    assert.notDeepEqual(await canvas.screenshot(), daylight);
+    assert.equal(await page.locator('#officePause').getAttribute('aria-pressed'), 'true');
+    await page.reload();
+    await page.waitForFunction(() => Number(document.querySelector('#officeStage').dataset.renderCount) > 0);
+    assert.equal(await night.getAttribute('aria-pressed'), 'true');
+    await day.click();
+    async function checkUsagePlacement() {
+      const metric = await page.locator('.token-metric').boundingBox();
+      const tabs = await page.getByRole('tablist').boundingBox();
+      const office = await page.locator('.office-frame').boundingBox();
+      assert.ok(metric.y >= 0 && metric.y + metric.height <= tabs.y);
+      assert.ok(office.y + office.height <= page.viewportSize().height + 1);
+    }
+    await checkUsagePlacement();
+    assert.equal(await page.locator('#metricTokens').textContent(), '1,000');
+    await page.locator('#tokenSwitch').click();
+    assert.equal(await page.locator('#metricTokens').textContent(), '50.0%');
     const bubble = page.locator('.office-person-label[data-member-id="w"]');
     const rootBubble = page.locator('.office-person-label[data-member-id="r"]');
     const drawer = page.locator('#memberDrawer');
@@ -99,9 +126,11 @@ async function exercise() {
     assert.notDeepEqual(data.camera.target, pan);
     state.stages.push({id: 'review', title: '复核'}); await push();
     await page.waitForFunction(() => JSON.parse(document.querySelector('#officeStage').dataset.liveAudit).rooms === 3);
-    assert.deepEqual((await snapshot()).camera.target, pan);
+    const updatedTarget = (await snapshot()).camera.target;
+    assert.ok(Math.hypot(...updatedTarget.map((axis, i) => axis - pan[i])) < 1e-9, 'a stage update must preserve the panned camera');
     await page.locator('#officeReset').click();
     await page.setViewportSize({width: 390, height: 844});
+    await checkUsagePlacement();
     await stage.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => {
       const cam = JSON.parse(document.querySelector('#officeStage').dataset.liveAudit).camera;
@@ -194,7 +223,9 @@ async function exercise() {
     assert.ok(!conversationRequests.includes('r'));
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(output,'scene-interaction.json'), JSON.stringify({
-      checks:['desktop and portrait overview fits bounds', 'mouse and touch pan', 'returning drag does not select', 'refresh preserves manual view',
+      checks:['system theme followed until manual override', 'theme repaints paused scene and persists on reload',
+        'token total and cache share above tabs on desktop and mobile', 'desktop and portrait overview fits bounds',
+        'mouse and touch pan', 'returning drag does not select', 'refresh preserves manual view',
         'root actor, label, list and stale selection leave conversations closed', 'root skipped by keyboard; child actor, label, list and keyboard open details',
         'member switching and promotion close stale conversations', 'non-office root filter works', 'short grapheme labels without status dot','native and shared directed handoffs run once',
         'retired recipient redirect animates only the fresh target','waiting root returns to TV'],

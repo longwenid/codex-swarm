@@ -3,10 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <meta name="application-name" content="Swarm Factory">
 <meta name="application-version" content="1.7.6">
 <title>Swarm HQ · 环节工作空间</title>
+<script>
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+const themeKey = 'swarm-hq-theme';
+let themeChoice;
+try { themeChoice = localStorage.getItem(themeKey); } catch { /* Use the system setting when storage is unavailable. */ }
+function syncTheme() {
+  const theme = ['light', 'dark'].includes(themeChoice) ? themeChoice : systemTheme.matches ? 'dark' : 'light';
+  if (document.documentElement.dataset.theme !== theme) {
+    document.documentElement.dataset.theme = theme;
+    window.dispatchEvent(new Event('swarm-theme'));
+  }
+  for (const button of document.querySelectorAll('.theme-switch button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === theme));
+  }
+}
+syncTheme();
+systemTheme.addEventListener('change', syncTheme);
+</script>
 <style>
 :root{--bg:#101115;--panel:#17181e;--card:#1d1f27;--line:#2c2e39;--text:#e9eaf2;--muted:#9498aa;--accent:#a49aff;--green:#6dd8ac;--red:#f5919d;--yellow:#e5c481;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;color:var(--text);background:var(--bg)}
 *{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button,select{cursor:pointer}button{color:inherit;background:transparent;border:0}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:hover{background:#ffffff09}button:disabled{opacity:.45;cursor:default}svg{display:block}h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:-.5px;font-weight:650}h2{font-size:18px}h3{font-size:16px;font-weight:600}small,.meta{font-size:14px;color:var(--muted)}.shell{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}.sidebar{border-right:1px solid var(--line);background:#14151a;padding:28px 16px 18px;display:flex;flex-direction:column;gap:24px;min-width:0}.brand{display:flex;align-items:center;gap:11px;padding:0 10px;font-size:20px;font-weight:650;letter-spacing:-.5px}.brandmark{width:30px;height:30px;position:relative}.brandmark i{position:absolute;width:9px;height:9px;background:var(--accent);border-radius:3px;transform:rotate(45deg)}.brandmark i:nth-child(1){left:11px;top:0}.brandmark i:nth-child(2){left:0;top:18px}.brandmark i:nth-child(3){left:21px;top:18px}.side-heading{padding:0 10px;display:flex;justify-content:space-between;align-items:center}.eyebrow{font-size:12px;letter-spacing:1.5px;color:var(--muted);text-transform:uppercase}.side-members{display:flex;flex-direction:column;gap:5px}.member-button{display:flex;align-items:center;gap:10px;width:100%;padding:12px 10px;border-radius:9px;text-align:left;border:1px solid transparent}.member-button.selected{background:#a49aff12;border-color:#a49aff42}.member-button .copy{flex:1;min-width:0}.member-button strong{display:block;font-size:14px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.member-button small{display:block;font-size:12px;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.avatar{flex-shrink:0;display:grid;place-items:center;width:33px;height:33px;border:1px solid #a49aff30;border-radius:10px;background:#a49aff12;color:#c5beff;font-size:13px;font-weight:600}.dot{display:inline-block;flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--muted)}.working{color:var(--green)}.dot.working{background:var(--green);box-shadow:0 0 0 3px #6dd8ac12}.dot.waiting{background:var(--yellow)}.dot.completed{background:var(--accent)}.dot.error{background:var(--red)}.side-footer{margin-top:auto;padding:18px 10px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}.read-only{display:inline-flex;align-items:center;gap:6px;color:#c0c3d1}.workspace{margin-top:8px;max-height:100px;overflow:auto}
@@ -36,66 +54,89 @@
 .office-team-strip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;background:#17272a;border-bottom:1px solid #31433f;font-size:12px;color:#b9d7c8}.office-team-strip small{font-size:11px;color:#8eaaa0;margin-left:10px}.office-team-strip>span:last-child{font-variant-numeric:tabular-nums;color:#b4caaf}
 @media(max-width:700px){.office-team-strip{padding:9px 12px;flex-wrap:wrap;gap:7px;font-size:11px}.office-team-strip small{font-size:10px;margin-left:6px}}
 
-/* Visual polish layer: refined palette, depth, glass panels, pixel-studio accents */
-:root{--bg:#0b1014;--panel:#131b22;--card:#18222a;--line:#26343d;--text:#eaf2f1;--muted:#8ea3ab;--accent:#7cf0c8;--accent2:#7aa8ff;--glow:0 0 0 1px #7cf0c826,0 8px 30px #7cf0c814;--radius:14px}
-body{background:radial-gradient(1100px 600px at 85% -10%,#1b3a3a55,transparent 60%),radial-gradient(900px 500px at -10% 110%,#22305a44,transparent 60%),var(--bg);background-attachment:fixed;-webkit-font-smoothing:antialiased}
-::selection{background:#7cf0c840}
-*{scrollbar-width:thin;scrollbar-color:#2f424b transparent}
-button{transition:background .18s,border-color .18s,transform .12s,box-shadow .18s,color .18s}
-button:active:not(:disabled){transform:translateY(1px)}
-h1{background:linear-gradient(90deg,#f2fffb,#9be9d2 60%,#9bbcff);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:700}
-.sidebar{background:linear-gradient(180deg,#111a20,#0e151a);border-right:1px solid #1f2d35;box-shadow:6px 0 30px #0006}
-.brandmark i{background:linear-gradient(135deg,#9ff7d8,#5fd0b0);box-shadow:2px 2px 0 #2b6b59,0 0 12px #7cf0c866}
-.member-button{border-radius:11px}
-button.member-button:hover{background:#7cf0c80a;border-color:#7cf0c822}
-.member-button.selected{background:linear-gradient(90deg,#7cf0c81a,#7cf0c805);border-color:#7cf0c855;box-shadow:inset 3px 0 0 var(--accent)}
-.avatar{border-radius:9px;border-color:#7cf0c840;background:linear-gradient(145deg,#1f3a38,#16262b);color:#bff8e6;box-shadow:2px 2px 0 #0a1216}
-.dot.working{animation:pulse 1.8s ease-in-out infinite}
-@keyframes pulse{0%,100%{box-shadow:0 0 0 3px #8ae2b51a}50%{box-shadow:0 0 0 6px #8ae2b500}}
-.metrics{border-radius:var(--radius);background:linear-gradient(135deg,#16222a99,#111a21cc);border-color:#27363f;backdrop-filter:blur(8px);box-shadow:var(--glow)}
-.metric{transition:background .2s}.metric:hover{background:#7cf0c808}
-.metric-value{background:linear-gradient(180deg,#fff,#b4eedb);-webkit-background-clip:text;background-clip:text;color:transparent;font-variant-numeric:tabular-nums}
-.tabs{border-bottom-color:#22313a}
-.tab{position:relative;transition:color .2s}.tab:hover{color:var(--text)}
-.tab[aria-selected=true]{border-color:var(--accent);text-shadow:0 0 14px #7cf0c855}
-.pill{background:#7cf0c814;color:#9fe9cf;border-radius:999px;padding:2px 8px}
-input[type=search],select{background:#0f171d;border-color:#2a3a44;border-radius:10px}
-input[type=search]:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px #7cf0c820;outline:0}
-.follow{border-radius:10px}.follow:hover{border-color:#7cf0c855}
-.office-frame{border:1px solid #2c3f48;border-radius:18px;background:radial-gradient(ellipse at 50% 40%,#2a4650,#111b22 78%);box-shadow:0 24px 70px #0007,0 0 0 1px #7cf0c812,inset 0 1px 0 #ffffff10}
-.office-top{background:linear-gradient(180deg,#ffffff08,transparent);border-bottom-color:#2c3f48}
-.office-top strong{letter-spacing:.3px}
-.office-top .eyebrow{color:var(--accent)!important;opacity:.85}
-.office-controls button{background:#ffffff08;border-color:#355059;border-radius:9px}
-.office-controls button:hover{background:#7cf0c814;border-color:var(--accent);color:#eafff8}
-.office-stage{box-shadow:inset 0 0 60px #0006}
-.office-hint,.office-label,.office-room-label{backdrop-filter:blur(6px);box-shadow:0 4px 14px #0005}
-.office-label{border-radius:6px;transition:border-color .15s,background .15s}
-.office-label:hover{border-color:var(--accent)}
-.office-label.selected{box-shadow:0 0 0 1px #b8ffe4,0 0 16px #7cf0c866}
-.office-rooms{background:#101a20}
-.room-nav-item{border-radius:12px;background:linear-gradient(180deg,#203038,#192830);border:1px solid #33474f;border-top:2px solid var(--room-color);box-shadow:0 3px 10px #0004}
-.room-nav-item:hover{transform:translateY(-2px);box-shadow:0 8px 18px #0006}
-.room-nav-item[aria-pressed="true"]{background:linear-gradient(180deg,#2c4743,#213733);box-shadow:0 0 0 1px var(--room-color),0 8px 22px #0006}
-.office-team-strip,.office-bottom{background:#111b21}
-.office-detail,.graph-detail,.member-card,.shared-composer,.graph-frame{border-radius:var(--radius);background:linear-gradient(160deg,#16222a,#121b21);border-color:#2a3a43;box-shadow:0 6px 24px #0004}
-.member-card{transition:transform .18s,border-color .18s,box-shadow .18s}
-.member-card:hover{transform:translateY(-3px);border-color:#7cf0c855;box-shadow:var(--glow)}
-.post{border-radius:10px;transition:background .15s}.post:hover{background:#7cf0c808}
-.kind{border-radius:999px;padding:3px 9px}
-.shared-composer button{background:linear-gradient(135deg,#9ff7d8,#5fd0b0);box-shadow:0 4px 14px #7cf0c833;border-radius:9px}
-.shared-composer button:hover{filter:brightness(1.08);background:linear-gradient(135deg,#a9ffe0,#6adcbc)}
-.shared-composer textarea{border-radius:10px}.shared-composer textarea:focus{border-color:var(--accent);outline:0;box-shadow:0 0 0 3px #7cf0c820}
-dialog{background:linear-gradient(160deg,#18242c,#111a20);border-color:#35505a;border-radius:18px;box-shadow:0 30px 90px #000a}
-dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
-.empty-symbol{border-radius:16px;background:#7cf0c80d;border-color:#7cf0c840;box-shadow:0 0 24px #7cf0c81f}
-.connection[data-state=live] .dot{animation:pulse 2s infinite}
+/* Shared surfaces for the dashboard, its dialogs and the office overlays. */
+:root {
+  color-scheme: dark;
+  --bg:#131c21; --sidebar:#10191d; --panel:#1b272c; --card:#253237; --field:#253339;
+  --text:#e9f1ee; --body-text:#d0ddda; --muted:#a1b4b3; --accent:#82e0be;
+  --green:#87d9ab; --yellow:#e9bf76; --red:#ffa29a; --line:#ffffff13;
+  --tint:#233e37; --hover:#ffffff0a; --on-accent:#102e25; --canvas:#152329;
+  --graph-link:#839d9b; --shadow:0 5px 20px #030a0d24; --scrim:#02090c84;
+  --label-bg:#182c30f2; --label-text:#eff8f4; --label-shadow:0 2px 6px #0003;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg:#f4f6f2; --sidebar:#eaf0ea; --panel:#ffffff; --card:#f0f4ef; --field:#e9efea;
+  --text:#1b322c; --body-text:#344e45; --muted:#536b61; --accent:#17694f;
+  --green:#226b40; --yellow:#845618; --red:#a13935; --line:#263b2f18;
+  --tint:#dceee2; --hover:#274e3810; --on-accent:#fff; --canvas:#e3ebe4;
+  --graph-link:#5c796d; --shadow:0 5px 20px #2848350b; --scrim:#22392f57;
+  --label-bg:#fffffff2; --label-text:#243f34; --label-shadow:0 2px 7px #274b3626;
+}
+body{background:var(--bg);-webkit-font-smoothing:antialiased}
+::selection{background:var(--tint);color:var(--text)}
+*{scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
+button:hover,.post:hover{background:var(--hover)}
+.sidebar{background:var(--sidebar);border:0}
+.side-footer,.usage,.replay,.drawer-section{border-color:var(--line)}
+.read-only,.post-text,.card-task,.office-detail .office-usage{color:var(--body-text)}
+.brandmark i{background:var(--accent);box-shadow:none}
+button.member-button:hover{background:var(--hover)}
+.member-button.selected,.avatar,.pill{background:var(--tint);color:var(--accent);border-color:transparent}
+.pill{border-radius:999px;padding:2px 8px}
+.header-actions,.theme-switch{display:flex;align-items:center}
+.header-actions{gap:14px}
+.theme-switch{gap:2px;padding:3px;border-radius:9px;background:var(--field)}
+.theme-switch button{min-height:30px;padding:3px 10px;border-radius:6px;color:var(--muted);font-size:13px}
+.theme-switch button[aria-pressed=true]{background:var(--panel);color:var(--text);font-weight:650;box-shadow:0 1px 4px #0002}
+.metrics{grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));background:var(--panel);border:0;border-radius:12px}
+.metric,.metric+.metric{border:0}
+.metric-value{color:var(--text);font-variant-numeric:tabular-nums}
+.token-metric{background:var(--tint)}
+.token-metric .metric-value,.metric-switch,.handoff-link{color:var(--accent)}
+.metric-switch{border:0;border-radius:4px;padding:0 4px}
+.tabs{border-bottom:0}
+.tab[aria-selected=true]{border-color:var(--accent)}
+input[type=search],select,.follow,.shared-composer textarea{background:var(--field);color:var(--text);border-color:transparent}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+.follow[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:transparent}
+.warnings{color:var(--yellow);border-color:var(--yellow)}
+.office-frame,.graph-detail,.member-card,.shared-composer,.graph-frame,.office-detail,dialog{
+  border:0;border-radius:14px;background:var(--panel);box-shadow:var(--shadow)
+}
+.office-top,.office-bottom,.office-rooms{background:var(--panel);border:0}
+.office-stage{background:var(--canvas)}
+.office-top small,.office-bottom,.room-nav-item small,.room-nav-empty,.side-stage-title,
+.office-detail .detail-caption,.office-transfer,.office-detail-empty,.post-time,.shared-composer p{color:var(--muted)}
+.office-controls button{color:var(--body-text);border-color:transparent;background:var(--field)}
+.office-controls button:hover{background:var(--tint);color:var(--accent)}
+.office-links input{accent-color:var(--accent)}
+.office-hint{background:var(--label-bg);color:var(--label-text);border:0;box-shadow:var(--label-shadow)}
+.room-nav-item,.room-nav-item:hover,.room-nav-item[aria-pressed=true]{border:0;border-radius:7px;background:var(--card)}
+.room-nav-item:hover,.room-nav-item[aria-pressed=true]{background:var(--tint);color:var(--accent)}
+.room-nav-item[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}
+.room-nav-number{color:var(--muted)}
+.room-nav-number::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--room-color);margin-right:5px}
+.kind,.kind.tool{color:var(--body-text);background:var(--card);border-radius:5px}
+.kind.result,.handoff-meta{color:var(--green)}.kind.assignment{color:var(--yellow)}
+.post,.conversation-row{border:0}
+.shared-line span{color:var(--yellow)}.shared-line span[data-online=true]{color:var(--green)}
+.shared-composer button{background:var(--accent);color:var(--on-accent)}
+.graph-edge{stroke:var(--graph-link);stroke-opacity:.6}
+.graph-node circle{fill:var(--field);stroke:var(--graph-link);stroke-width:1}
+.graph-node.selected circle{fill:var(--tint);stroke:var(--accent);stroke-width:2}
+.empty h2{color:var(--text)}.empty-symbol{border:0;background:var(--tint)}
+dialog::backdrop,.member-drawer::backdrop{background:var(--scrim)}
 .room-nav-item{min-width:200px}.room-nav-item strong{max-width:340px;font-size:15px}.room-nav-item small{font-size:12px}
 
 /* Give the office the remaining first-screen space, including on small viewports. */
 .hq-viewport{display:contents}
 .office-mode .main{padding:0 20px 16px}
 .office-mode .hq-viewport{display:flex;flex-direction:column;height:100vh;height:100svh;padding:14px 0 10px}
+.hq-viewport>.metrics{flex:none;margin:10px 0 2px}
+.hq-viewport .metric{padding:9px 16px}
+.hq-viewport .metric-note{font-size:12px}
+.hq-viewport .metric-value{margin-top:3px}
 .office-mode .brand,.office-mode #viewNote{display:none}
 .office-mode .topline{align-items:center}
 .office-mode .topline h1{font-size:22px}
@@ -115,7 +156,7 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
 .member-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(460px,100%);height:100%;max-width:100%;max-height:100%;border-radius:0;border:0;border-left:1px solid var(--line);padding:18px 20px;overflow-y:auto;overscroll-behavior:contain}
 .member-drawer[open]{animation:drawer-in .2s ease-out}
 @keyframes drawer-in{from{transform:translateX(100%)}to{transform:translateX(0)}}
-.member-drawer::backdrop{background:#04080a70;backdrop-filter:none}
+.member-drawer::backdrop{background:var(--scrim);backdrop-filter:none}
 .drawer-heading,.conversation-meta{display:flex;gap:8px;align-items:center;justify-content:space-between}
 .drawer-heading h2{font-size:15px;color:var(--muted)}
 #officeDetail{margin:16px 0;overflow-wrap:anywhere}
@@ -129,7 +170,16 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
 @media(max-width:700px){
  .office-mode .sidebar{display:none}
  .office-mode .main{padding:0 8px 10px}
- .office-mode .hq-viewport{padding-top:8px;height:min(100svh,calc(100vw + 240px))}
+ .office-mode .hq-viewport{padding-top:8px;height:min(100svh,calc(100vw + 292px))}
+ .header-actions{gap:8px}
+ .hq-viewport .metrics{grid-template-columns:minmax(0,1.65fr) repeat(3,minmax(0,1fr));margin:7px 0 0}
+ .hq-viewport .metrics .metric{padding:7px 6px;border:0}
+ .hq-viewport .metric-label{font-size:12px;gap:2px;flex-wrap:wrap;align-items:baseline}
+ .hq-viewport .metric-switch{font-size:11px}
+ .hq-viewport .metric-note{display:none}
+ .hq-viewport .metric-value{font-size:18px}
+ .hq-viewport .topline{align-items:center;justify-content:space-between}
+ .theme-switch button{padding:3px 7px}
  .office-mode .office-top{flex-wrap:nowrap;gap:6px}
  .office-mode .office-top>div:first-child{width:auto}
  .office-mode .office-controls{width:auto;flex-shrink:0}
@@ -151,7 +201,18 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
   </aside>
   <main class="main">
     <div class="hq-viewport">
-    <header class="topline"><div><h1 id="title">Swarm HQ</h1></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
+    <header class="topline"><div><h1 id="title">Swarm HQ</h1></div><div class="header-actions"><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div>
+      <div class="theme-switch" role="group" aria-label="看板外观">
+        <button type="button" data-mode="light">白天</button>
+        <button type="button" data-mode="dark">夜间</button>
+      </div>
+    </div></header>
+    <section class="metrics" aria-label="真实会话用量">
+      <div class="metric token-metric"><div class="metric-label"><span id="tokenLabel">Token 总量</span><button class="metric-switch" id="tokenSwitch" title="切换 Token 总量与缓存占比">切换</button></div><div class="metric-value" id="metricTokens">—</div><div class="metric-note" id="tokenNote">输入与输出，不代表费用</div></div>
+      <div class="metric"><div class="metric-label">在职成员</div><div class="metric-value" id="metricMembers">—</div><div class="metric-note" id="memberNote">等待会话数据</div></div>
+      <div class="metric"><div class="metric-label">正在工作</div><div class="metric-value working" id="metricActive">—</div><div class="metric-note" id="activeNote">等待会话数据</div></div>
+      <div class="metric"><div class="metric-label">模型响应</div><div class="metric-value" id="metricTurns">—</div><div class="metric-note">已记录的模型轮次</div></div>
+    </section>
     <nav class="tabs" role="tablist" aria-label="看板视图"><button class="tab" id="tab-office" role="tab" aria-selected="true" aria-controls="officePanel" data-tab="office" aria-label="Swarm HQ">办公室</button><button class="tab" id="tab-board" role="tab" aria-selected="false" aria-controls="boardPanel" data-tab="board">消息板 <span class="pill" id="postCount">—</span></button><button class="tab" id="tab-members" role="tab" aria-selected="false" aria-controls="membersPanel" data-tab="members">成员</button><button class="tab" id="tab-graph" role="tab" aria-selected="false" aria-controls="graphPanel" data-tab="graph">关系图</button></nav>
 <section class="panel" id="officePanel" role="tabpanel" aria-labelledby="tab-office">
 <div class="office-frame"><div class="office-top"><div><small id="officeSummary">等待工作环节</small></div><div class="office-controls" aria-label="公司视角控制"><button id="officeZoomOut" aria-label="缩小公司视图">−</button><button id="officeZoomIn" aria-label="放大公司视图">+</button><button id="officeReset">重置视角</button><button id="officePause" aria-pressed="false">暂停动画</button></div></div>
@@ -160,12 +221,6 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
 <div class="office-bottom"><span id="officeEmployment" role="status"></span><span class="office-transfer" id="officeTransfer" role="status"></span><label class="office-links"><input type="checkbox" id="officeLinks">显示协作关系</label></div></div>
 </section>
     </div>
-    <section class="metrics" aria-label="真实会话用量">
-      <div class="metric"><div class="metric-label">在职成员</div><div class="metric-value" id="metricMembers">—</div><div class="metric-note" id="memberNote">等待会话数据</div></div>
-      <div class="metric"><div class="metric-label">正在工作</div><div class="metric-value working" id="metricActive">—</div><div class="metric-note" id="activeNote">等待会话数据</div></div>
-      <div class="metric"><div class="metric-label">模型响应</div><div class="metric-value" id="metricTurns">—</div><div class="metric-note">已记录的模型轮次</div></div>
-      <div class="metric"><div class="metric-label"><span id="tokenLabel">Token 总量</span><button class="metric-switch" id="tokenSwitch" title="切换 Token 总量与缓存占比">切换</button></div><div class="metric-value" id="metricTokens">—</div><div class="metric-note" id="tokenNote">输入与输出，不代表费用</div></div>
-    </section>
     <div class="warnings" id="warnings" hidden></div>
     <div class="toolbar"><label class="search"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="搜索消息与成员…" aria-label="搜索消息与成员"></label><select id="memberFilter" aria-label="按成员筛选"><option value="">全部成员</option></select><select id="kindFilter" aria-label="按消息类型筛选"><option value="">全部类型</option><option value="submission">共享交接</option><option value="assignment">任务分配</option><option value="message">成员消息</option><option value="tool">工具活动</option><option value="result">执行结果</option><option value="status">状态变化</option></select><button class="follow" id="follow" aria-pressed="true">↓ 自动跟随</button></div>
     <section class="panel" id="boardPanel" role="tabpanel" aria-labelledby="tab-board" hidden><div class="feed" id="feed" tabindex="0" aria-label="会话消息"></div>
@@ -352,8 +407,8 @@ function renderGraph() {
   const visibleMembers = members.filter(m => !query || [m.name,m.id,m.currentTask,m.model].join(' ').toLowerCase().includes(query));
   const ids = new Set(visibleMembers.map(m => m.id)); edges = edges.filter(e => ids.has(e.source) && ids.has(e.target));
   $('edgeCount').textContent = edges.reduce((sum,e) => sum + e.count,0) + ' 条协作关系记录';
-  const defs = svgEl('defs'), marker = svgEl('marker',{id:'arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'}); marker.append(svgEl('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:'#9389bd'})); defs.append(marker); svg.append(defs);
-  if (!visibleMembers.length) { svg.append(svgEl('text',{x:center,y:205,fill:'#9498aa','text-anchor':'middle','font-size':16},members.length ? '没有匹配的成员' : '成员出现后将显示真实协作关系')); renderGraphDetail(); return; }
+  const defs = svgEl('defs'), marker = svgEl('marker',{id:'arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'}); marker.append(svgEl('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:'var(--graph-link)'})); defs.append(marker); svg.append(defs);
+  if (!visibleMembers.length) { svg.append(svgEl('text',{x:center,y:205,fill:'var(--muted)','text-anchor':'middle','font-size':16},members.length ? '没有匹配的成员' : '成员出现后将显示真实协作关系')); renderGraphDetail(); return; }
   const points = new Map(); visibleMembers.forEach((m,i) => { const angle = i * Math.PI * 2 / visibleMembers.length - Math.PI / 2; points.set(m.id,visibleMembers.length === 1 ? {x:center,y:190} : {x:center + Math.cos(angle) * Math.min(center - 78,245,visibleMembers.length * 55),y:195 + Math.sin(angle) * 132}); });
   edges.forEach(e => {
     const a = points.get(e.source), b = points.get(e.target), dx = b.x-a.x, dy = b.y-a.y, length = Math.hypot(dx,dy) || 1, reverse = edges.some(other => other.source === e.target && other.target === e.source), shift = reverse ? 10 : 0;
@@ -471,6 +526,14 @@ $('search').addEventListener('input',e => { query = e.target.value.trim().toLowe
 $('memberFilter').addEventListener('change',e => { filterMember = e.target.value; renderSidebar(); renderCurrent(); });
 $('kindFilter').addEventListener('change',e => { filterKind = e.target.value; renderCurrent(); });
 $('follow').addEventListener('click',() => { following = !following; $('follow').setAttribute('aria-pressed',String(following)); $('follow').textContent = following ? '↓ 自动跟随' : 'Ⅱ 跟随已暂停'; if (following) $('feed').scrollTop = $('feed').scrollHeight; });
+for (const button of document.querySelectorAll('.theme-switch button')) {
+  button.addEventListener('click', () => {
+    themeChoice = button.dataset.mode;
+    try { localStorage.setItem(themeKey, themeChoice); } catch { /* Keep the choice for this page. */ }
+    syncTheme();
+  });
+}
+syncTheme();
 $('tokenSwitch').addEventListener('click',() => { cacheMode = !cacheMode; renderMetrics(); });
 $('replay').addEventListener('input',e => { replayIndex = Number(e.target.value); renderGraph(); });
 $('live').addEventListener('click',() => { replayIndex = null; renderGraph(); });

@@ -32,7 +32,6 @@ function startOffice() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.setClearColor(0x0a131a, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
   renderer.domElement.setAttribute('aria-label', '像素办公室，拖动平移、滚轮缩放、点击子成员查看会话');
   renderer.domElement.setAttribute('role', 'img');
@@ -54,8 +53,17 @@ function startOffice() {
   stage.append(empty);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0a131a);
-  scene.fog = new THREE.Fog(0x0a131a, 70, 150);
+  scene.background = new THREE.Color();
+  scene.fog = new THREE.Fog(0xffffff, 70, 150);
+  const palettes = {
+    light: { sky: 0xfff5dd, bounce: 0xb9c7b3, sun: 0xffefcb, rim: 0xffdcad, fill: 0xc5e3dd,
+      plinth: 0x82958b, wall: 0xaebbb0, floor: 0xc6c8ae, hall: 0xb5bfae, hallTile: 0xbcc5b6,
+      signEdge: 0x827759, signFace: '#e7dec4', signInk: '#24342b' },
+    dark: { sky: 0x9fc4ff, bounce: 0x2a2438, sun: 0xffd9a8, rim: 0xc4a8db, fill: 0x84c4d7,
+      plinth: 0x152027, wall: 0x32434a, floor: 0x283238, hall: 0x293a40, hallTile: 0x2d3e44,
+      signEdge: 0x293530, signFace: '#33413e', signInk: '#f1e6cc' }
+  };
+  let palette;
   // Keep every dynamically added room visible at the overview scale.
   const camera = new THREE.OrthographicCamera(-17, 17, 13, -13, 0.1, 1000);
   const controls = new OrbitControls(camera, stage);
@@ -85,8 +93,9 @@ function startOffice() {
   };
   let needsFrame = true;
   home();
-  scene.add(new THREE.HemisphereLight(0x9fc4ff, 0x2a2438, 1.9));
-  const sun = new THREE.DirectionalLight(0xffd9a8, 3.0);
+  const skylight = new THREE.HemisphereLight(0xffffff, 0xffffff, 1.9);
+  scene.add(skylight);
+  const sun = new THREE.DirectionalLight(0xffffff, 3.0);
   sun.position.set(-10, 22, 16);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -95,8 +104,8 @@ function startOffice() {
   sun.shadow.bias = -.0006;
   sun.shadow.normalBias = .04;
   scene.add(sun);
-  const rim = new THREE.DirectionalLight(0xff7fc0, .7); rim.position.set(-14, 6, -16); scene.add(rim);
-  const fill = new THREE.DirectionalLight(0x4fd6ff, 1.3);
+  const rim = new THREE.DirectionalLight(0xffffff, .7); rim.position.set(-14, 6, -16); scene.add(rim);
+  const fill = new THREE.DirectionalLight(0xffffff, 1.3);
   fill.position.set(16, 8, -12);
   scene.add(fill);
 
@@ -132,28 +141,19 @@ function startOffice() {
     clearArchitecture();
     const centerZ = (grid.currentTop + grid.bottom) / 2, centerX = (grid.west + grid.east) / 2, depth = grid.bottom - grid.currentTop;
     // Build only occupied cells and the spine; an odd final cell leaves no fake hall opposite it.
-    box(staticGroup, 0, -.5, centerZ, plan.hallway, .8, depth, 0x0c141b);
-    tiled(box(staticGroup, 0, -.06, centerZ, plan.hallway, .12, depth, 0x2a3a46), plan.hallway, depth, new THREE.Color(0x1b2733), new THREE.Color(0x202e3b));
-    for (const s of [-1, 1]) glow(staticGroup, s * (plan.hallway / 2 - .1), .02, centerZ, .08, .05, depth, 0x35e0ff);
-    for (let z = .3; z < plan.bottom; z += 1.6) glow(staticGroup, 0, .05, z, .1, .025, .5, 0xffd27a);
+    box(staticGroup, 0, -.5, centerZ, plan.hallway, .8, depth, palette.plinth);
+    tiled(box(staticGroup, 0, -.06, centerZ, plan.hallway, .12, depth, palette.hall), plan.hallway, depth, new THREE.Color(palette.hall), new THREE.Color(palette.hallTile));
     for (const room of plan.rooms) {
       const apron = room.back + room.d < plan.bottom - 1 ? 1.4 : .55;
-      box(staticGroup, room.x, -.5, room.z + apron / 2, room.w, .8, room.d + apron, 0x0c141b);
-      box(staticGroup, room.x, -.06, room.z + apron / 2, room.w, .12, room.d + apron, 0x1a2530);
-      const tintA = mix(room.color, 0x141c26, .84), tintB = mix(room.color, 0x141c26, .78);
-      tiled(box(staticGroup, room.x, .015, room.z, room.w, .1, room.d, 0x888888), room.w, room.d, tintA, tintB);
-      // Cutaway outer walls leave the hallway and all row aisles open.
-      box(staticGroup, room.x, .55, room.back, room.w, 1.1, .16, 0x1e2b3a);
-      glow(staticGroup, room.x, .78, room.back + .09, room.w - 1.6, .26, .03, mix(room.color, 0xffffff, .25).getHex());
-      box(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .3, room.z, .16, .6, room.d, 0x1e2b3a);
-      glow(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .62, room.z, .18, .05, room.d, room.color);
-      glow(staticGroup, room.x, .11, room.back + .14, room.w - .3, .05, .09, room.color);
-      sign(room.title, room.x, room.back + .25, room.color);
-      for (let row = 0; row < Math.ceil(room.slots.size / 3); row++) {
-        box(staticGroup, room.x, .077, room.back + 4.5 + row * 3.6, room.w - .4, .015, .045, 0xa89b81, false);
-      }
+      box(staticGroup, room.x, -.5, room.z + apron / 2, room.w, .8, room.d + apron, palette.plinth);
+      box(staticGroup, room.x, -.06, room.z + apron / 2, room.w, .12, room.d + apron, palette.hall);
+      const tintA = mix(room.color, palette.floor, .93), tintB = mix(room.color, palette.floor, .92);
+      tiled(box(staticGroup, room.x, .015, room.z, room.w, .1, room.d, palette.floor), room.w, room.d, tintA, tintB);
+      box(staticGroup, room.x, .55, room.back, room.w, 1.1, .16, palette.wall);
+      box(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .3, room.z, .16, .6, room.d, palette.wall);
+      sign(room, palette);
       plant(room.x + Math.sign(room.x) * 4.8, room.back + .85);
-      roomDetails(room);
+      roomDetails(room, palette.floor);
     }
     const entrance = companyEntrance(plan);
     glow(staticGroup, entrance.x, .11, entrance.z - .25, 1.9, .04, .5, 0x3fe0b4);
@@ -1111,6 +1111,21 @@ function startOffice() {
     if (e.target.closest?.('#officeStage, .office-person-label, #officeDetail, #sideMembers, .office-controls, dialog')) return;
     deselectMember();
   });
+  function applyTheme() {
+    palette = palettes[document.documentElement.dataset.theme] || palettes.dark;
+    scene.background.set(getComputedStyle(stage).getPropertyValue('--canvas').trim());
+    scene.fog.color.copy(scene.background);
+    skylight.color.setHex(palette.sky);
+    skylight.groundColor.setHex(palette.bounce);
+    sun.color.setHex(palette.sun);
+    rim.color.setHex(palette.rim);
+    fill.color.setHex(palette.fill);
+    if (officePlan) buildArchitecture(officePlan);
+    needsFrame = true;
+    if (officePlan && active) renderOnce();
+  }
+  applyTheme();
+  window.addEventListener('swarm-theme', applyTheme);
   window.addEventListener('swarm-state', event => syncState(event.detail));
   window.addEventListener('swarm-focus', event => { if (event.detail?.id != null) selectMember(String(event.detail.id), true); });
   window.addEventListener('swarm-view', event => { active = !!event.detail?.active && officeIsVisible(); if (active) { resize(); resume(); } else stop(); });
@@ -1124,6 +1139,7 @@ function startOffice() {
   window.addEventListener('pagehide', event => {
     if (event.persisted) { stop(); return; }
     stop(); observer.disconnect(); controls.dispose(); media.removeEventListener('change', reduceChange);
+    window.removeEventListener('swarm-theme', applyTheme);
     window.removeEventListener('scroll', hideTooltip, true); taskTooltip.remove();
     for (const actor of [...actors.values(), ...departingActors.values()]) disposeActor(actor);
     for (const line of edgeGroup.children) { line.geometry.dispose(); line.material.dispose(); }
