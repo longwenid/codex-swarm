@@ -15,11 +15,11 @@ RELEASE_FILES = (
     'PUBLISHING.md', 'LICENSE.example', 'THIRD_PARTY_NOTICES.md',
     'docs/releases/v1.1.0.md', 'docs/releases/v1.2.0.md', 'docs/releases/v1.3.0.md', 'docs/releases/v1.3.1.md', 'docs/releases/v1.4.0.md', 'docs/releases/v1.4.1.md', 'docs/releases/v1.4.2.md', 'docs/releases/v1.4.3.md', 'docs/releases/v1.4.4.md', 'docs/releases/v1.4.5.md', 'docs/releases/v1.4.6.md', 'references/solo-mode.md', 'docs/releases/v1.5.0.md', 'docs/releases/v1.5.1.md', 'docs/releases/v1.5.2.md', 'references/host-adapters.md',
     'docs/releases/v1.5.3.md', 'docs/releases/v1.6.0.md', 'docs/releases/v1.6.1.md',
-    'docs/releases/v1.7.0.md', 'docs/releases/v1.7.1.md',
+    'docs/releases/v1.7.0.md', 'docs/releases/v1.7.1.md', 'docs/releases/v1.7.2.md',
     'references/event-protocol.md', 'scripts/swarm_events.py', 'tests/test_events_source.py', 'tests/test_delta_push.py', 'tests/hq-delta.cjs', 'tests/test_zcode_usage.py', 'docs/changelog-archive.md', '.ferryignore',
     'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
     'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs',
-    'VERSION', 'RELEASE.json', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
+    'VERSION', 'RELEASE.json', 'README.md', 'README.en.md', 'README.zh-CN.md', 'CHANGELOG.md',
     'SKILL.md', 'factory.py', '.gitignore', 'tools/package_release.py',
     'agents/openai.yaml', 'assets/board.html', 'assets/company.js',
     'assets/office-layout.js', 'assets/office-styles.js', 'assets/office-props.js', 'assets/office-actor.js', 'assets/vendor/three/three.core.js',
@@ -86,7 +86,7 @@ def validate_release(root=ROOT):
     board = (root / 'assets/board.html').read_text(encoding='utf-8')
     if not re.search(rf'共享协作 · v{re.escape(version)}<', board):
         raise ValueError('Sidebar release version does not match VERSION')
-    for name in ('README.md', 'README.zh-CN.md'):
+    for name in ('README.md', 'README.en.md'):
         text = (root / name).read_text(encoding='utf-8')
         if not re.search(rf'(?<!\d){re.escape(version)}(?!\d)', text):
             raise ValueError(f'{name} must identify the current release')

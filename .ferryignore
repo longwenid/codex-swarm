@@ -19,6 +19,7 @@
 !/CHANGELOG.md
 !/LICENSE
 !/PUBLISHING.md
+!/README.en.md
 !/README.md
 !/README.zh-CN.md
 !/RELEASE.json
@@ -106,3 +107,4 @@
 !/docs/releases/v1.6.1.md
 !/docs/releases/v1.7.0.md
 !/docs/releases/v1.7.1.md
+!/docs/releases/v1.7.2.md

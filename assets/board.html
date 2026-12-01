@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="application-name" content="Swarm Factory">
-<meta name="application-version" content="1.7.1">
+<meta name="application-version" content="1.7.2">
 <title>Swarm HQ · 环节工作空间</title>
 <style>
 :root{--bg:#101115;--panel:#17181e;--card:#1d1f27;--line:#2c2e39;--text:#e9eaf2;--muted:#9498aa;--accent:#a49aff;--green:#6dd8ac;--red:#f5919d;--yellow:#e5c481;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;color:var(--text);background:var(--bg)}
@@ -100,7 +100,7 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
     <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>Swarm <span class="pill">HQ</span></div>
     <div class="side-heading"><span class="eyebrow">协作成员</span><span class="pill" id="sideCount">—</span></div>
     <nav class="side-members" id="sideMembers" aria-label="按成员筛选"><p class="side-empty">正在读取真实会话…</p></nav>
-    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.7.1</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
+    <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.7.2</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
   </aside>
   <main class="main">
     <header class="topline"><div><h1 id="title">协作看板</h1><p class="subtitle" id="subtitle">正在连接本地会话记录</p></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
@@ -146,15 +146,34 @@ const format = value => numeric(value) == null ? '—' : value.toLocaleString('z
 const compact = value => numeric(value) == null ? '—' : value >= 1e6 ? (value / 1e6).toFixed(2) + 'M' : value >= 1e4 ? (value / 1e3).toFixed(1) + 'K' : format(value);
 function el(tag, cls, content) { const node = document.createElement(tag); if (cls) node.className = cls; if (content != null) node.textContent = safe(content); return node; }
 function stamp(value, full = false) { const date = new Date(value); return value && Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN',full ? {hour12:false} : {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}) : '时间未知'; }
-function memberName(id) { if (id === 'human') return '你'; return safe(memberMap.get(id)?.name || id || '未知成员'); }
-function memberAvatar(member) { return el('span','avatar',safe(member.name || member.id).slice(0,2).toUpperCase()); }
+function displayMemberName(member) {
+  if (member.isRoot) return '主会话';
+  const nativeName = member.name === member.id ? '' : member.name;
+  return safe(member.roleLabel || nativeName || member.nickname || member.id || '未知成员');
+}
+function memberName(id) { return id === 'human' ? '你' : displayMemberName(memberMap.get(id) || {id}); }
+function memberAvatar(member) { return el('span','avatar',Array.from(displayMemberName(member)).slice(0,2).join('').toUpperCase()); }
+function searchableMember(id) { return [memberName(id), memberMap.get(id)?.name, memberMap.get(id)?.nickname].join(' '); }
+function memberOptions(members) {
+  const names = new Map(), paths = new Map();
+  for (const member of members) {
+    const name = displayMemberName(member);
+    names.set(name, (names.get(name) || 0) + 1);
+    paths.set(member.path, (paths.get(member.path) || 0) + 1);
+  }
+  return members.map(member => {
+    const name = displayMemberName(member);
+    const identity = member.path && paths.get(member.path) === 1 ? member.path : member.id;
+    return [member.id, names.get(name) > 1 ? `${name}（${identity}）` : name];
+  });
+}
 function statusDot(status) { return el('span','dot ' + (Object.hasOwn(statuses,status) ? status : '')); }
 function empty(title, description) { const box = el('div','empty'); box.append(el('span','empty-symbol','◇'),el('h2','',title),el('p','',description)); return box; }
 function setConnection(mode, message) { $('connection').dataset.state = mode; $('connectionText').textContent = message; }
 function targets(post) { return Array.isArray(post.to) ? post.to.filter(Boolean) : post.to ? [post.to] : []; }
 function postBody(post) { return post.encrypted ? '此跨成员消息正文已加密；当前记录仅提供事件与参与成员信息。' : safe(post.text) || '此事件没有可读取的正文。'; }
 function matchesMember(post) { return !filterMember || post.from === filterMember || targets(post).includes(filterMember); }
-function visiblePosts() { return posts.filter(p => matchesMember(p) && (!filterKind || p.kind === filterKind) && (!query || [postBody(p),memberName(p.from),...targets(p).map(memberName)].join(' ').toLowerCase().includes(query))); }
+function visiblePosts() { return posts.filter(p => matchesMember(p) && (!filterKind || p.kind === filterKind) && (!query || [postBody(p),searchableMember(p.from),...targets(p).map(searchableMember)].join(' ').toLowerCase().includes(query))); }
 function applyState(data) {
   if (!data || !Array.isArray(data.members) || !Array.isArray(data.posts)) throw new Error('会话数据格式不完整');
   const oldLength = posts.length;
@@ -169,7 +188,7 @@ function applyState(data) {
   $('updated').textContent = '记录更新于 ' + stamp(data.updatedAt,true);
   $('postCount').textContent = format(posts.length); $('sideCount').textContent = format(data.members.filter(employed).length);
   const select = $('memberFilter'); select.replaceChildren(el('option','','全部成员')); select.firstChild.value = '';
-  data.members.forEach(m => { const option = el('option','',memberName(m.id)); option.value = m.id; select.append(option); }); select.value = filterMember;
+  memberOptions(data.members).forEach(([id,name]) => { const option = el('option','',name); option.value = id; select.append(option); }); select.value = filterMember;
   window.swarmBoardState = state; window.dispatchEvent(new CustomEvent('swarm-state',{detail:state}));
   renderSharedBoard(); renderMetrics(); renderSidebar(); renderCurrent(oldLength !== posts.length);
 }
@@ -239,7 +258,7 @@ function showPost(post) {
 function addUsage(parent, label, value) { const box = el('div',''); box.append(el('small','',label),el('span','',format(value))); parent.append(box); }
 function renderCards() {
   const cards = $('cards'); cards.replaceChildren();
-  const members = (state?.members || []).filter(m => (!filterMember || m.id === filterMember) && (!query || [m.name,m.id,m.model,m.currentTask,m.brief,m.role].join(' ').toLowerCase().includes(query)));
+  const members = (state?.members || []).filter(m => (!filterMember || m.id === filterMember) && (!query || [searchableMember(m.id),m.id,m.model,m.currentTask,m.brief,m.role].join(' ').toLowerCase().includes(query)));
   if (!members.length) { cards.append(empty(state?.members.length ? '没有匹配的成员' : '还没有成员记录','成员的状态、任务和实际用量将在这里显示。')); return; }
   members.forEach(m => {
     const card = el('article','member-card'), top = el('div','card-top'), copy = el('div','copy'), tag = el('span','status-tag');
@@ -279,7 +298,8 @@ function renderGraph() {
   });
   visibleMembers.forEach(m => {
     const p = points.get(m.id), node = svgEl('g',{class:'graph-node' + (selectedNode === m.id ? ' selected' : ''),transform:`translate(${p.x},${p.y})`,tabindex:0,role:'button','aria-label':'查看成员 ' + memberName(m.id)});
-    node.append(svgEl('circle',{r:26}),svgEl('text',{y:5},safe(m.name || m.id).slice(0,2).toUpperCase()),svgEl('text',{y:49},memberName(m.id).length > 18 ? memberName(m.id).slice(0,17) + '…' : memberName(m.id)),svgEl('text',{y:68,class:'graph-role'},statuses[m.status] || '状态未知'));
+    const nameChars = Array.from(memberName(m.id));
+    node.append(svgEl('circle',{r:26}),svgEl('text',{y:5},nameChars.slice(0,2).join('').toUpperCase()),svgEl('text',{y:49},nameChars.length > 18 ? nameChars.slice(0,17).join('') + '…' : nameChars.join('')),svgEl('text',{y:68,class:'graph-role'},statuses[m.status] || '状态未知'));
     const select = () => { selectedNode = m.id; renderGraph(); }; node.addEventListener('click',select); node.addEventListener('keydown',e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } }); svg.append(node);
   });
   renderGraphDetail();
@@ -293,7 +313,7 @@ function renderGraphDetail() {
 function renderOfficeDetail() {
   const box=$('officeDetail'), m=memberMap.get(selectedNode); box.replaceChildren();
   if (!m) { box.append(el('p','office-detail-empty','点击一个像素成员，查看它的任务、模型与真实用量。角色的位置与动作对应当前运行状态。')); return; }
-  const person=el('div','office-person'); person.append(el('p','detail-caption',m.isRoot ? '主控 · 第一格' : m.stageTitle || '待分配环节'),el('h3','',m.nickname || memberName(m.id)),el('p','meta',employmentStatus(m)));
+  const person=el('div','office-person'); person.append(el('p','detail-caption',m.isRoot ? '主控 · 第一格' : m.stageTitle || '待分配环节'),el('h3','',memberName(m.id)),el('p','meta',employmentStatus(m)));
   const task=el('div','detail-task'); task.append(el('p','detail-caption',m.model || '模型未记录'),el('p','',m.currentTask || m.brief || '等待任务记录'));
   const usage=el('div','office-usage'); const tokens=el('div');tokens.append(el('p','detail-caption','Token'),el('p','',format((m.inputTokens||0)+(m.outputTokens||0)))); const turns=el('div');turns.append(el('p','detail-caption','模型响应'),el('p','',format(m.turns)));usage.append(tokens,turns); box.append(person,task,usage);
 }
@@ -323,9 +343,9 @@ function renderSharedBoard() {
   const shared=state?.sharedBoard, form=$('sharedComposer');form.hidden=!shared?.enabled;if(!shared?.enabled)return;
   const bridge=shared.bridge || {}, status=$('bridgeStatus');status.dataset.online=String(bridge.status==='online');
   status.textContent=(bridge.status==='online'?'提及唤醒桥在线':'唤醒桥离线')+' · '+(shared.pending || 0)+' 项待派发';status.title=bridge.message || '';
-  const team=state.members.filter(employed);
-  const signature=team.map(m=>m.id+':'+(m.nickname||m.name)).join('|');
-  if(signature!==rosterSignature){rosterSignature=signature;const select=$('sharedTarget'),old=select.value;select.replaceChildren();for(const [value,text] of [['','只发布，不提及'],['@all','@全部在职成员']]){const option=el('option','',text);option.value=value;select.append(option);}team.forEach(m=>{const option=el('option','', '@'+(m.isRoot?'主会话':m.nickname || m.name));option.value=m.id;select.append(option);});if([...select.options].some(o=>o.value===old))select.value=old;}
+  const options=memberOptions(state.members.filter(employed));
+  const signature=JSON.stringify(options);
+  if(signature!==rosterSignature){rosterSignature=signature;const select=$('sharedTarget'),old=select.value;select.replaceChildren();for(const [value,text] of [['','只发布，不提及'],['@all','@全部在职成员'],...options.map(([id,name])=>[id,'@'+name])]){const option=el('option','',text);option.value=value;select.append(option);}if([...select.options].some(o=>o.value===old))select.value=old;}
 }
 let pendingClientId=null;
 $('sharedComposer').addEventListener('submit',async event=>{

@@ -39,6 +39,16 @@ def headings(text):
 
 
 class MarkdownTests(unittest.TestCase):
+    def test_default_readme_and_language_links(self):
+        chinese = (ROOT / 'README.md').read_text(encoding='utf-8')
+        english = (ROOT / 'README.en.md').read_text(encoding='utf-8')
+        legacy = (ROOT / 'README.zh-CN.md').read_text(encoding='utf-8')
+        self.assertIn('## 安装与使用', chinese)
+        self.assertIn('[English](README.en.md)', chinese)
+        self.assertIn('## Install and use', english)
+        self.assertIn('[简体中文](README.md)', english)
+        self.assertIn('[前往中文 README](README.md)', legacy)
+
     def test_files_stay_small(self):
         for path in markdown_files():
             with self.subTest(path=path.relative_to(ROOT).as_posix()):

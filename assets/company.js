@@ -199,7 +199,6 @@ function startOffice() {
   const media = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reduced = media.matches;
   const statusNames = { working: '工作中', waiting: '等待中', completed: '已完成', stopped: '已停止', error: '需要关注' };
-  const roleNames = { coordinator: '协调者', worker: '执行者', verifier: '复核者' };
   const colorByStatus = { working: 0x4dffc4, waiting: 0x9db8ff, completed: 0xffd666, stopped: 0x7b8794, error: 0xff6b5f };
   const hash = (value) => { let h = 2166136261; for (const c of String(value)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
   const isDormant = (m) => !m.isRoot && ['completed', 'stopped'].includes(m.status);
@@ -615,14 +614,14 @@ function startOffice() {
       if (newlyHired && !initial && !member.isRoot) recruits.push(actor);
       if (actor.member.status !== member.status) actor.changedAt = elapsed;
       actor.member = member;
-      const fullName = member.nickname || (member.isRoot ? '协调者' : member.name) || id;
-      const nameChars = Array.from(String(fullName));
-      actor.shortName = nameChars.length > 10 ? nameChars.slice(0, 9).join('') + '…' : String(fullName);
-      // updateLabels owns the displayed text; telemetry refreshes must not flash a nickname.
+      const fullName = window.displayMemberName(member);
+      const nameChars = Array.from(fullName);
+      actor.shortName = nameChars.length > 10 ? nameChars.slice(0, 9).join('') + '…' : fullName;
+      // updateLabels owns the displayed text during telemetry refreshes.
       actor.detail.textContent = '';
       actor.detail.setAttribute('aria-hidden', 'true');
       actor.label.dataset.status = member.status || '';
-      actor.label.dataset.fullName = String(fullName);
+      actor.label.dataset.fullName = fullName;
       actor.label.removeAttribute('title');
       actor.label.setAttribute('aria-label', `${fullName}，${statusNames[member.status] || '状态未知'}，点击查看详情`);
       actor.ring.material.color.setHex(colorByStatus[member.status] || 0x9eafbd);
@@ -827,7 +826,7 @@ function startOffice() {
       }
       const focused = actor.id === hoveredId || actor.id === selectedId;
       const busy = !actor.lifecycle && actor.member.status === 'working';
-      const labelText = actor.lifecycle === 'arriving' ? '入职中' : actor.lifecycle === 'leaving' ? '离职中' : busy && !focused ? '繁忙中' : actor.shortName;
+      const labelText = actor.lifecycle === 'arriving' ? '入职中' : actor.lifecycle === 'leaving' ? '离职中' : actor.shortName;
       if (actor.name.textContent !== labelText) actor.name.textContent = labelText;
       actor.label.dataset.busy = String(busy);
       if (!busy && !focused && !actor.lifecycle) { actor.label.style.display = 'none'; continue; }
@@ -837,7 +836,7 @@ function startOffice() {
       const x = (projected.x * .5 + .5) * width, anchorY = (-projected.y * .5 + .5) * height;
       const visible = projected.z >= -1 && projected.z <= 1 && x >= 0 && x <= width && anchorY > 0 && anchorY < height;
       actor.label.style.display = visible ? '' : 'none'; if (!visible) continue;
-      // Dimensions stay fixed across busy/name hover and collision hiding.
+      // Measure the role label before hiding any overlaps.
       const labelWidth = actor.label.offsetWidth || 82;
       const labelHeight = actor.label.offsetHeight || 25;
       const left = Math.max(labelWidth / 2 + 3, Math.min(width - labelWidth / 2 - 3, x));
@@ -892,7 +891,7 @@ function startOffice() {
     const inspectNames = phase => {
       for (const a of actors.values()) {
         if (a.lifecycle || a.member.status !== 'working' || a.id === hoveredId || a.id === selectedId || !a.name.textContent || a.label.style.display === 'none' || a.label.style.visibility === 'hidden') continue;
-        if (a.name.textContent !== '繁忙中' && (phase !== 'sync' || beforeNames.get(a.id) === '繁忙中')) {
+        if (a.name.textContent !== a.shortName && (phase !== 'sync' || a.name.textContent !== beforeNames.get(a.id))) {
           report.labels[phase === 'sync' ? 'syncNameFlashes' : 'wrongNameSamples']++;
           anomaly('wrong-busy-name', a.id, { phase, text: a.name.textContent });
         }
@@ -910,7 +909,7 @@ function startOffice() {
           const moving = !!(a.route?.length || a.delivery || a.coffee);
           const pose = [a.seated || 0, a.sleepBlend || 0, ...xyz(a.group.rotation)];
           const rect = a.label.getBoundingClientRect(), visible = a.label.style.display !== 'none' && a.label.style.visibility !== 'hidden' && rect.width > 0;
-          const current = { position, target, scale, pose, width: rect.width, height: rect.height,
+          const current = { position, target, scale, pose, name: a.name.textContent, width: rect.width, height: rect.height,
             left: parseFloat(a.label.style.left), top: parseFloat(a.label.style.top), visible };
           if (a.member.isRoot) {
             Object.assign(report.root, { position, target, slotKind: a.slotKind, route: (a.delivery?.route || a.route).map(xyz), id: a.id, room: a.room, status: a.member.status, isWatchingTV: !!a.isWatchingTV, isSleeping: !!a.isSleeping, isCalling: !!a.isCalling, delivery: a.delivery?.phase || null, carryingDocument: !!a.document.visible, insideBoss: insideCoordination(a.group.position) });
@@ -948,7 +947,7 @@ function startOffice() {
           if (item) Object.assign(item, { slotKind: a.slotKind, target, position, isWaiting: !!a.isWaiting, physicalRoom: Object.keys(rooms).find(key => { const r = rooms[key]; return a.group.position.x > r.x-r.w/2 && a.group.position.x < r.x+r.w/2 && a.group.position.z > r.z-r.d/2 && a.group.position.z < r.z+r.d/2; }) || 'corridor', isCalling: !!a.isCalling, coffee: a.coffee?.phase || null, isDrinkingCoffee: !!a.isDrinkingCoffee });
           const stable = r.previous && cameraStable && !moving && !difference(position, r.previous.position, .0001) && !difference(scale, r.previous.scale) && !difference(pose, r.previous.pose, .0001);
           r.stableFrames = stable ? r.stableFrames + 1 : 0;
-          if (r.stableFrames >= 5 && current.visible && r.previous.visible && a.member.status === 'working') {
+          if (r.stableFrames >= 5 && current.visible && r.previous.visible && current.name === r.previous.name && a.member.status === 'working') {
             report.labels.stableSamples++;
             if (Math.abs(rect.width - r.previous.width) > .1 || Math.abs(rect.height - r.previous.height) > .1) { report.labels.sizeChanges++; anomaly('stable-label-size', a.id); }
             if (Math.abs(current.left - r.previous.left) > .7 || Math.abs(current.top - r.previous.top) > .7) { report.labels.anchorChanges++; anomaly('stable-label-anchor', a.id, { before: [r.previous.left, r.previous.top], after: [current.left, current.top] }); }

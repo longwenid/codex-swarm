@@ -14,7 +14,10 @@ let fixture={members:[makeMember('root',null,'coordinator','waiting'),makeMember
  const ids=fixture.members.map(m=>m.id).join(',');
  await page.goto(pageURL('audit=1&exclude='+ids));
  await page.waitForFunction(()=>document.querySelector('#officeStage').dataset.stageCount==='4');
- await page.waitForTimeout(1500);
+ await page.waitForFunction(()=>{
+   const members=JSON.parse(document.querySelector('#officeStage').dataset.liveAudit || '{}').participants;
+   return members?.author?.room==='implement' && members?.reviewer?.room==='review';
+ });
  assert.equal(await page.locator('#officeRooms button').count(),5);
  assert.equal((await page.locator('#officeRooms button').first().textContent()).includes('主控'),true);
  assert.match(await page.locator('#officeSummary').textContent(),/主控 \+ 4 个环节/);

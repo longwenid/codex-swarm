@@ -50,17 +50,19 @@
   "goal": "一句话目标",
   "stages": [{"id": "design", "title": "方案"}, {"id": "build", "title": "实现"}, {"id": "verify", "title": "独立复核"}],
   "tasks": [
-    {"id": "spec", "stage": "design", "owner": "architect", "brief": "输出接口与边界约定", "read_only": true,
+    {"id": "spec", "stage": "design", "owner": "architect", "roleLabel": "接口设计", "brief": "输出接口与边界约定", "read_only": true,
      "reads": ["/abs/path/requirements.md"], "acceptance": ["约定文件覆盖全部接口"]},
-    {"id": "api", "stage": "build", "owner": "alice", "brief": "实现接口层", "writes": ["src/api"], "reads": [],
+    {"id": "api", "stage": "build", "owner": "alice", "roleLabel": "接口实现", "brief": "实现接口层", "writes": ["src/api"], "reads": [],
      "depends_on": ["spec"], "acceptance": ["单测通过", "不改 src/ui"]},
-    {"id": "review", "stage": "verify", "owner": "rita", "role": "reviewer", "brief": "独立审查接口层",
+    {"id": "review", "stage": "verify", "owner": "rita", "role": "reviewer", "roleLabel": "接口回归复核", "brief": "独立审查接口层",
      "reviews": ["api"], "depends_on": ["api"], "acceptance": ["逐项给出通过或缺陷"]}
   ]
 }
 ```
 
 字段：`role` 为 `executor`（默认）或 `reviewer`；`writes` 为可写路径，复核者不写产物；`brief` 为看板显示的公开简报（≤500 字）；`acceptance` 必填。`reads` 为必读范围，元素是原件路径，有写入的执行任务必须带这个键（没有材料就写 `[]`）；可选 `keywords`（派发前首遍检索的关键词）、`profile`（该任务的成员档案名），计划顶层可用 `profiles: {"executor": …, "reviewer": …}` 按角色指定、用 `sourceRoots` 声明清单外检索的源目录。
+
+`roleLabel` 为可选的公开职责名，单行 1–40 字。`members` 会把每位成员首次分配的环节、简报和职责名一起写入生成的看板配置。后续交接按当前职责更新成员记录。
 
 ## 任务包与简报
 

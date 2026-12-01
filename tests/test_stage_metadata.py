@@ -74,10 +74,15 @@ class StageMetadataTests(unittest.TestCase):
             board = board_module.Board(sessions, 'root', '2026-11-27T00:00:00Z', temp)
             board.refresh()
             self.assertEqual([s['id'] for s in board.state['stages']], ['__unassigned__'])
-            config_path.write_text(json.dumps({'threadId': 'root', 'stages': [{'id': 'build', 'members': ['author']}]}))
+            config_path.write_text(json.dumps({'threadId': 'root', 'stages': [{'id': 'build', 'members': ['author']}],
+                                               'members': {'/root/author': {'roleLabel': '接口实现'}}}))
             board.refresh()
             self.assertEqual(board.state['stages'][0]['memberIds'], ['author'])
             self.assertEqual(board.state['members'][1]['stageId'], 'build')
+            self.assertEqual(board.brief_state()['members'][1]['roleLabel'], '接口实现')
+            roster = json.loads((board.bus.root / 'roster.json').read_text())
+            self.assertEqual((roster[1]['id'], roster[1]['name'], roster[1]['path']), ('author', 'author', '/root/author'))
+            self.assertNotIn('roleLabel', roster[1])
             config_path.write_text(json.dumps({'threadId': 'root', 'members': {'author': {'employment': 'dismissed'}}}))
             board.refresh()
             self.assertEqual(board.state['totals']['employed'], 1)
@@ -86,6 +91,7 @@ class StageMetadataTests(unittest.TestCase):
             config_path.write_text(json.dumps({'threadId': 'root', 'stages': []}))
             board.refresh()
             self.assertEqual(board.state['members'][1]['stageId'], '__unassigned__')
+            self.assertNotIn('roleLabel', board.state['members'][1])
 
 
 if __name__ == '__main__':

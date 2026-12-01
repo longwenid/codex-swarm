@@ -15,15 +15,17 @@
     {"id": "delivery", "title": "交付整理", "members": []}
   ],
   "members": {
-    "/root/author": "实现公开分工简报",
-    "/root/reviewer": {"brief": "独立检查实现与回归范围", "stageId": "build"}
+    "/root/author": {"roleLabel": "接口实现", "brief": "实现公开分工简报"},
+    "/root/reviewer": {"roleLabel": "回归复核", "brief": "独立检查实现与回归范围", "stageId": "build"}
   }
 }
 ```
 
 `members` 简报兼容旧的字符串格式，最多 500 字符；对象格式可同时指定 `brief` 与 `stageId`，有效的显式 `stageId` 优先于环节成员数组。成员不因角色、状态或加密任务正文自动推断归属；没有有效归属时进入唯一的“待分配环节”房间。主控始终属于第一格。删除环节后仍在运行但未重新分配的成员也进入待分配环节，避免成员丢失。
 
-服务 `/api/state` 提供 `stages: [{id,title,memberIds}]`，子成员包含 `stageId`、`stageTitle`。房间仅承载真实成员；环节配置不创建 agent，也不会唤醒成员。
+对象里的可选 `roleLabel` 是一行公开职责名，最多 40 字符。用具体对象加动作，并尽量控制在 10 字以内，便于在工牌上完整展示。旧配置缺少该字段时，页面优先显示宿主任务名，缺少任务名时再用宿主昵称或成员 ID。工牌、成员列表、消息和提及选择器共享命名规则。提及选择器仍按真实成员 ID 投递，同名时附上成员路径或 ID 以区分。交接时把职责名写入新负责人的成员记录，可以热更新。
+
+服务 `/api/state` 提供 `stages: [{id,title,memberIds}]`，子成员包含 `stageId`、`stageTitle` 及已配置的 `roleLabel`。房间仅承载真实成员；环节配置不创建 agent，也不会唤醒成员。
 
 上述配置更新用于当前任务已授权的分工变化。维护技能或验证等待策略时，不修改正在执行任务的 `dashboard-members.json`、运行配置或服务，不重启已有服务；隔离验证使用独立目录与明确的测试身份。
 

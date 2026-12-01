@@ -29,6 +29,21 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(out['members']['/root/alice']['stageId'], 'build')
         self.assertEqual(out['stages'][1]['members'], ['/root/alice', '/root/bob'])
 
+    def test_role_labels_are_optional_public_names(self):
+        p = good()
+        p['tasks'][1]['roleLabel'] = ' 接口实现 '
+        p['tasks'][3]['roleLabel'] = '回归复核'
+        self.assertEqual(plan.validate(p)[0], [])
+        output = plan.members_file(p, 't1')['members']
+        self.assertEqual(output['/root/alice']['roleLabel'], '接口实现')
+        self.assertEqual(output['/root/rita']['roleLabel'], '回归复核')
+        self.assertNotIn('roleLabel', output['/root/bob'])
+
+        for invalid in (None, '', ' ' * 40, 'a' * 41, '多行\n职责'):
+            with self.subTest(roleLabel=invalid):
+                p['tasks'][1]['roleLabel'] = invalid
+                self.assertTrue(any('roleLabel' in error for error in plan.validate(p)[0]))
+
     def test_parallel_write_overlap_rejected(self):
         p = good(); p['tasks'][2]['writes'] = ['src/api/routes']
         self.assertTrue(any('parallel' in e for e in plan.validate(p)[0]))

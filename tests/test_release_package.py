@@ -52,6 +52,7 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertFalse(any(Path(name).name == '.DS_Store' for name in manifest['files']))
         self.assertEqual(manifest['sha256'], a['sha256'])
         self.assertIn('assets/vendor/three/LICENSE', manifest['files'])
+        self.assertIn('README.en.md', manifest['files'])
         self.assertIn('README.zh-CN.md', manifest['files'])
         self.assertIn('scripts/swarm_batch.py', manifest['files'])
         self.assertIn('tests/test_swarm_batch.py', manifest['files'])
@@ -107,7 +108,7 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertNotIn('LICENSE.example', payload)
 
     def test_missing_required_resource_fails_before_publication(self):
-        (self.root / 'README.zh-CN.md').unlink()
+        (self.root / 'README.en.md').unlink()
         target = Path(self.temp.name) / 'dist'
         with self.assertRaises((OSError, ValueError)):
             release.build_release(self.root, target)

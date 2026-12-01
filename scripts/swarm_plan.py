@@ -165,6 +165,11 @@ def validate(plan, solo=False, workspace=None):
             errors.append(f'{label}: role must be one of {ROLES}')
         if not str(task.get('owner', '')).strip():
             errors.append(f'{label}: owner is required')
+        if 'roleLabel' in task:
+            role_label = task['roleLabel']
+            role_label = role_label.strip() if isinstance(role_label, str) else ''
+            if not 1 <= len(role_label) <= 40 or len(role_label.splitlines()) != 1:
+                errors.append(f'{label}: roleLabel must be a single line of 1–40 characters')
         if task.get('stage') not in stage_ids:
             errors.append(f'{label}: stage {task.get("stage")!r} is not declared')
         if not task.get('acceptance'):
@@ -278,6 +283,8 @@ def members_file(plan, thread_id):
         entry = members.setdefault(path, {'brief': task['brief'][:500], 'stageId': task['stage']})
         if path not in by_id[entry['stageId']]['members']:
             by_id[entry['stageId']]['members'].append(path)
+            if 'roleLabel' in task:
+                entry['roleLabel'] = task['roleLabel'].strip()
     return {'threadId': thread_id, 'stages': stages, 'members': members}
 
 
@@ -373,11 +380,11 @@ def skeleton(goal, stages):
         'packet': 'work/swarm/packet.md',
         'stages': stages,
         'tasks': [
-            {'id': 'spec', 'stage': design, 'owner': 'architect', 'role': 'executor', 'read_only': True, 'reads': [],
+            {'id': 'spec', 'stage': design, 'owner': 'architect', 'role': 'executor', 'roleLabel': '方案设计', 'read_only': True, 'reads': [],
              'brief': '输出接口、边界与风险的约定', 'acceptance': ['约定文件覆盖全部接口与边界']},
-            {'id': 'build', 'stage': build, 'owner': 'builder', 'role': 'executor', 'writes': ['src'], 'reads': [], 'depends_on': ['spec'],
+            {'id': 'build', 'stage': build, 'owner': 'builder', 'role': 'executor', 'roleLabel': '功能实现', 'writes': ['src'], 'reads': [], 'depends_on': ['spec'],
              'brief': '在可写范围内实现并自测', 'acceptance': ['自测通过', '不修改可写范围之外的文件']},
-            {'id': 'review', 'stage': verify, 'owner': 'reviewer', 'role': 'reviewer', 'reviews': ['build'], 'depends_on': ['build'],
+            {'id': 'review', 'stage': verify, 'owner': 'reviewer', 'role': 'reviewer', 'roleLabel': '独立复核', 'reviews': ['build'], 'depends_on': ['build'],
              'brief': '独立审查实现与回归范围', 'acceptance': ['逐项给出通过或缺陷结论']},
         ],
     }

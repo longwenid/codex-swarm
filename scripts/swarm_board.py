@@ -110,6 +110,10 @@ def assign_stages(members, annotations):
         member['employment'] = 'dismissed' if not member['isRoot'] and isinstance(note, dict) and note.get('employment') == 'dismissed' else 'employed'
         if member['isRoot']:
             continue
+        role_label = note.get('roleLabel') if isinstance(note, dict) else None
+        role_label = role_label.strip() if isinstance(role_label, str) else ''
+        if 1 <= len(role_label) <= 40 and len(role_label.splitlines()) == 1:
+            member['roleLabel'] = role_label
         explicit = note.get('stageId') if isinstance(note, dict) else None
         ident = explicit if isinstance(explicit, str) and explicit in by_id else assignments.get(member['id'], assignments.get(member['path']))
         if member['employment'] == 'dismissed':
@@ -309,7 +313,7 @@ class Board:
         """Compact snapshot for coordinators: no posts, edges or per-member usage detail."""
         with self.condition:
             state = self.state
-        keys = ('id', 'name', 'nickname', 'path', 'status', 'employment', 'stageId', 'stageTitle', 'isRoot', 'parentId')
+        keys = ('id', 'name', 'nickname', 'roleLabel', 'path', 'status', 'employment', 'stageId', 'stageTitle', 'isRoot', 'parentId')
         shared = state.get('sharedBoard') or {}
         return {'version': state.get('version'), 'runId': state.get('runId'), 'since': state.get('since'), 'updatedAt': state.get('updatedAt'),
                 'members': [{key: member.get(key) for key in keys} for member in state.get('members', [])],
