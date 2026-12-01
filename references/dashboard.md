@@ -11,11 +11,11 @@ Swarm HQ 读取当前会话及其子 agent 的进度，展示像素公司、成�
 开始协作时启动或复用看板。已有相同聊天和时间范围的服务时直接复用。需要新服务时，从技能实际目录找到 `scripts/swarm_board.py`，针对目标项目启动并保留执行会话。
 
 ```sh
-python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
+python3 <skill-dir>/scripts/swarm_board.py serve --workspace <项目绝对路径> --thread-id <会话ID> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
 # 非 Codex 宿主：用事件流作为进度来源
-python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --port 0
+python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --thread-id <根成员ID> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
 # 事件来源下读取 ZCode 会话记录的用量：会话内启动会自动绑定，其余情况显式指定
-python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --zcode-session <ZCode会话ID> --port 0
+python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <项目绝对路径> --thread-id <根成员ID> --zcode-session <ZCode会话ID> --port 0 --runtime-file <项目中间目录>/dashboard-runtime.json
 ```
 
 服务返回 `url`、`threadId`、`since` 和 `readOnly`。共享板启用时 `readOnly` 为 `false`，原生运行记录始终只读。
@@ -24,7 +24,19 @@ python3 <skill-dir>/scripts/swarm_board.py serve --source events --workspace <�
 - **时间范围。** 默认从主聊天最近一次任务开始。用 `--since <ISO时间>` 指定下界。
 - **用量来源（事件来源）。** 在 ZCode 会话内启动时自动绑定当前会话，其他情况用 `--zcode-session <ZCode会话ID>` 指定；该会话必须属于本工作区。未绑定时只显示 `usage` 事件，`--usage events` 可关闭读取。用量库暂时读不到时保留绑定并重试，恢复后自动显示。
 
-确认返回 URL 下的 `/api/state` 正常后，用宿主的浏览器打开能力打开一次（如 Codex 的 `open_in_codex`），并交付本机链接。缺少该能力时直接交付链接。新服务用 `--port 0` 选择空闲端口。
+新服务用 `--port 0` 选择空闲端口。启动命令返回运行记录后，另执行就绪检查。复用已有服务时，对它的运行记录执行同一检查。需要固定时间范围时，把同一个 `--since` 值传给就绪检查。
+
+```sh
+python3 <skill-dir>/scripts/swarm_board.py ready --runtime-file <项目中间目录>/dashboard-runtime.json --thread-id <会话ID或根成员ID>
+```
+
+`ready` 校验主会话、时间范围、`/api/state?brief=1` 和页面。回执里的 `link` 可直接发到聊天，成员与环节计数可说明此刻显示的进度。`uiVersion` 来自实际页面，校验指定界面版本时加 `--ui-version <版本>`。升级本机技能后，已经运行的服务继续从其启动目录提供页面。复用旧服务时，在交付链接时说明其界面版本。
+
+1. 就绪后先在当前聊天的进度消息发送回执中的 Markdown 链接。正式派发、长时间等待和大批量材料读取随后进行。初次只出现主控时，可说明工作环节将在分工确定后更新。
+2. 宿主支持打开浏览器时，在用户可见界面打开一次，例如使用 Codex 的 `open_in_codex`。聊天消息里的链接在打开排队或失败时也可直接访问。
+3. 分工确定后在同一个看板声明全部环节，随后按真实派发、交接和结束状态更新。阶段更新由看板刷新，当前聊天的最终回复保留同一入口。
+
+就绪检查失败时把原因告知用户。恢复后用已验证的地址交付。
 
 使用期间保留服务的执行会话。用户要求关闭时，在该会话中发送 Ctrl+C。服务由协作任务按需启动或复用。
 

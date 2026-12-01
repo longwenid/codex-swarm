@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from swarm_batch import usage
-from swarm_board import Board, DashboardServer
+from swarm_board import Board, DashboardServer, dashboard_receipt
 from swarm_bus import Bus, MAX_JOURNAL_READ
 
 
@@ -45,6 +45,63 @@ class RuntimeTests(unittest.TestCase):
         counts = dict(input_tokens=n, cached_input_tokens=0, output_tokens=0, reasoning_output_tokens=0)
         return self.row(sec, 'event_msg', dict(type='token_count', info=dict(total_token_usage=counts,
                                                                            last_token_usage=counts)))
+
+    def test_dashboard_ready_returns_clickable_link_before_dispatch(self):
+        self.session('r', None, 0)
+        since = '2026-11-28T00:00:00Z'
+        board = Board(self.sessions, 'r', since, self.workspace)
+        board.refresh()
+        with DashboardServer(('127.0.0.1', 0), board) as server:
+            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+            worker.start()
+            try:
+                address = f'http://127.0.0.1:{server.server_port}/'
+                runtime = self.workspace / 'runtime.json'
+                receipt_info = {'url': address, 'threadId': 'r', 'since': board.state['since']}
+                runtime.write_text(json.dumps(receipt_info), encoding='utf-8')
+                version = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / 'scripts/swarm_board.py'), 'ready',
+                     '--runtime-file', str(runtime), '--thread-id', 'r', '--since', since,
+                     '--ui-version', version],
+                    capture_output=True, encoding='utf-8', timeout=5, check=True)
+                self.assertEqual(json.loads(result.stdout), {
+                    **receipt_info, 'members': 1, 'stages': 0, 'uiVersion': version,
+                    'link': f'[查看 Swarm 工作流看板]({address})',
+                })
+                self.bus.dashboard_members_file.write_text(json.dumps({
+                    'threadId': 'r',
+                    'stages': [{'id': 'build', 'title': 'Build'}, {'id': 'review', 'title': 'Review'}],
+                }), encoding='utf-8')
+                board.refresh()
+                updated = dashboard_receipt(runtime, 'r')
+                self.assertEqual((updated['url'], updated['stages'], updated['members']), (address, 2, 1))
+
+                with self.assertRaisesRegex(ValueError, f'看板界面版本为 {version}'):
+                    dashboard_receipt(runtime, 'r', ui_version='0.0.0')
+                with self.assertRaisesRegex(ValueError, '目标时间范围'):
+                    dashboard_receipt(runtime, 'r', '2026-11-28T00:00:01Z')
+                with self.assertRaisesRegex(ValueError, '目标会话'):
+                    dashboard_receipt(runtime, 'another')
+
+                runtime.write_text(json.dumps({**receipt_info, 'threadId': 'another'}), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, '运行中的看板'):
+                    dashboard_receipt(runtime, 'another')
+
+                runtime.write_text(json.dumps(receipt_info), encoding='utf-8')
+                server.asset = self.workspace / 'missing.html'
+                with self.assertRaisesRegex(ValueError, '页面不可用'):
+                    dashboard_receipt(runtime, 'r')
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
+    def test_dashboard_ready_rejects_a_remote_runtime_address(self):
+        runtime = self.workspace / 'runtime.json'
+        runtime.write_text(json.dumps({'url': 'http://example.test:80/', 'threadId': 'r',
+                                       'since': '2026-11-28T00:00:00+00:00'}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '本机 HTTP'):
+            dashboard_receipt(runtime, 'r')
 
     def test_tree_window_and_native_source_variants(self):
         start = self.row(10, '', {})['timestamp']

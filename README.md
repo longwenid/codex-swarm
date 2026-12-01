@@ -6,7 +6,7 @@ A host-agnostic skill for coordinating subagents on work that benefits from clea
 
 Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.7.0 · 2026-12-01.** Workers and reviewers read complete source files for their assigned responsibilities. Search indexes every match in the selected sources, and coordinators receive file paths, counts and conclusions. [Release notes](docs/releases/v1.7.0.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.7.1 · 2026-12-01.** The chat shares the dashboard link as soon as it is ready and includes it in the final reply. The readiness check reports the UI version actually served. [Release notes](docs/releases/v1.7.1.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
@@ -49,7 +49,7 @@ The detailed workflow covers teammate reuse, event waits, safe handoffs and usag
 
 Swarm HQ shows activity, members, relationships and the shared message board for a selected session and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
 
-The dashboard starts or reuses a local service when collaboration begins and opens once the service is ready. The screenshot comes from a real collaboration and shows only stage names and member states, no message text. The interface is primarily Chinese. [Dashboard guide](references/dashboard.md)
+When the dashboard is ready, the coordinator shares its link in the chat before dispatching work. The final reply keeps the link, and the same page updates as work progresses. The screenshot comes from a real collaboration and shows stage names and member states. The interface is primarily Chinese. [Dashboard guide](references/dashboard.md)
 
 ![Swarm HQ pixel office scene](docs/images/factory-overview.jpg)
 

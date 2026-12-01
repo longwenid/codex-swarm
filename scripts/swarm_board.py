@@ -10,11 +10,13 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 ASSET = Path(__file__).resolve().parents[1] / 'assets' / 'board.html'
+UI_VERSION = re.compile(rb'<meta\s+name="application-version"\s+content="([0-9]+\.[0-9]+\.[0-9]+)"')
 COUNTERS = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'total_tokens')
 ZCODE_DB = Path.home() / '.zcode' / 'cli' / 'db' / 'db.sqlite'
 # `swarm_plan.py brief` puts "任务 <task id>（<role>）：" first, and ZCode titles a subagent by its first input.
@@ -876,9 +878,58 @@ class DashboardHandler(BaseHTTPRequestHandler):
     do_DELETE = do_PATCH = do_PUT
 
 
+def dashboard_receipt(runtime_file, thread_id, since=None, ui_version=None):
+    """Check the recorded service and return a link without exposing board contents."""
+    runtime = json.loads(Path(runtime_file).read_text(encoding='utf-8'))
+    if not isinstance(runtime, dict) or runtime.get('threadId') != thread_id:
+        raise ValueError('看板运行记录与目标会话不匹配')
+    address = runtime.get('url')
+    url = urlsplit(address if isinstance(address, str) else '')
+    port = url.port
+    if (url.scheme != 'http' or not port or url.netloc != f'127.0.0.1:{port}'
+            or url.path not in ('', '/') or url.query or url.fragment):
+        raise ValueError('看板地址必须是本机 HTTP 根地址')
+    window = runtime.get('since')
+    if not isinstance(window, str):
+        raise ValueError('看板运行记录缺少时间范围')
+    if since is not None:
+        expected = datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp()
+        if datetime.fromisoformat(window).timestamp() != expected:
+            raise ValueError('看板运行记录与目标时间范围不匹配')
+
+    connection = HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        connection.request('GET', '/api/state?brief=1')
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f'看板状态接口返回 HTTP {response.status}')
+        state = json.load(response)
+        if not isinstance(state, dict) or state.get('runId') != thread_id or state.get('since') != window:
+            raise ValueError('运行中的看板与记录的会话或时间范围不匹配')
+        members, stages = state.get('members'), state.get('stages')
+        if (not isinstance(members, list) or not isinstance(stages, list)
+                or not any(isinstance(member, dict) and member.get('isRoot') and member.get('id') == thread_id
+                           for member in members)):
+            raise ValueError('看板主会话状态尚未就绪')
+        connection.request('GET', '/')
+        response = connection.getresponse()
+        if response.status != 200 or response.getheader('Content-Type', '').split(';')[0] != 'text/html':
+            raise ValueError(f'看板页面不可用（HTTP {response.status}）')
+        version = UI_VERSION.search(response.read())
+        served_version = version[1].decode('ascii') if version else None
+        if ui_version is not None and served_version != ui_version:
+            raise ValueError(f'看板界面版本为 {served_version or "未知"}，目标版本为 {ui_version}')
+    finally:
+        connection.close()
+    address = f'http://127.0.0.1:{port}/'
+    return {'url': address, 'threadId': thread_id, 'since': window,
+            'members': len(members), 'stages': len(stages), 'uiVersion': served_version,
+            'link': f'[查看 Swarm 工作流看板]({address})'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['serve'])
+    parser.add_argument('command', choices=['serve', 'ready'])
     parser.add_argument('--workspace', default=str(Path.cwd()))
     parser.add_argument('--source', choices=['codex', 'events'], default='codex',
                         help='codex: read Codex session logs; events: read the host-neutral events.jsonl')
@@ -892,8 +943,18 @@ def main():
     parser.add_argument('--thread-id')
     parser.add_argument('--since', help='ISO timestamp; default: most recent root task start at launch')
     parser.add_argument('--port', type=int, default=0)
-    parser.add_argument('--runtime-file', help='Optional path for the URL metadata')
+    parser.add_argument('--runtime-file', help='Runtime receipt path written by serve and read by ready')
+    parser.add_argument('--ui-version', help='Expected page version when checking ready')
     args = parser.parse_args()
+    if args.command == 'ready':
+        if not args.runtime_file or not args.thread_id:
+            parser.error('ready 需要 --runtime-file 和 --thread-id')
+        try:
+            receipt = dashboard_receipt(args.runtime_file, args.thread_id, args.since, args.ui_version)
+        except (OSError, ValueError, HTTPException) as error:
+            parser.error(str(error))
+        print(json.dumps(receipt, ensure_ascii=False))
+        return
     if args.source == 'events':
         args.thread_id = args.thread_id or 'root'
         events_file = Path(args.events_file) if args.events_file else Path(args.workspace) / 'work/swarm/events.jsonl'
