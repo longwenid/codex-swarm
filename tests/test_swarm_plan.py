@@ -1,4 +1,7 @@
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -68,7 +71,7 @@ class BriefVerifyTests(unittest.TestCase):
         text = plan.brief_text(good(), 'a')
         self.assertIn('work/swarm/packet.md', text)
         self.assertIn('src/api', text)
-        self.assertIn('work/swarm/reports/a.md', text)
+        self.assertIn(plan.report_name(good()['tasks'][1], plan.run_key(good())), text)
         self.assertLess(len(text), 600)
 
     def test_brief_points_to_packet_rules_originals_and_search_index(self):
@@ -78,10 +81,10 @@ class BriefVerifyTests(unittest.TestCase):
         self.assertLess(len(text), 600)
         p = good(); p['tasks'][1]['reads'] = ['/x/spec.md#L1-L10']
         text = plan.brief_text(p, 'a')
-        self.assertIn('work/swarm/materials/a.sources.json', text)
+        self.assertIn(plan.material_index_name('a', plan.run_key(p)), text)
         self.assertIn('完整读取原件', text)
         p['tasks'][3]['reads'] = ['spec.md']
-        self.assertIn('work/swarm/materials/r.sources.json', plan.brief_text(p, 'r'))
+        self.assertIn(plan.material_index_name('r', plan.run_key(p)), plan.brief_text(p, 'r'))
         self.assertNotIn('清单外取证', plan.brief_text(p, 'r'))
         p['profiles'] = {'executor': 'swarm-executor'}
         self.assertIn('档案：subagent_type=swarm-executor', plan.brief_text(p, 'a'))
@@ -206,7 +209,7 @@ class ReadingScopeTests(unittest.TestCase):
             # A path under an upstream task's writes is checked when the source list is prepared.
             p = good(); p['tasks'][0].pop('read_only'); p['tasks'][0]['writes'] = ['docs']
             p['tasks'][1]['reads'] = [str(Path(folder) / 'docs' / 'spec.md')]
-            self.assertEqual([e for e in plan.validate(p)[0] if 'reads' in e], [])
+            self.assertEqual([e for e in plan.validate(p, workspace=folder)[0] if 'reads' in e], [])
 
     def test_profile_must_be_installed_before_dispatch(self):
         import tempfile
@@ -223,7 +226,7 @@ class ReadingScopeTests(unittest.TestCase):
     def test_verify_summarises_the_skill_scope_log(self):
         import contextlib, io, json, os, tempfile
         with tempfile.TemporaryDirectory() as folder:
-            log = Path(folder) / plan.MATERIALS_DIR / 'a.scope.log'
+            log = Path(folder) / plan.MATERIALS_DIR / plan.run_key(good(), workspace=folder) / 'a.scope.log'
             log.parent.mkdir(parents=True)
             log.write_text('2026-12-01T00:00:00\t3\t2\t9\t1200\t9\tcomplete\n'
                            + json.dumps({'hits': 65, 'output': 'a.extract-2.json'}) + '\n', encoding='utf-8')
@@ -299,6 +302,73 @@ class AgentProfileTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertTrue((Path(folder) / 'home' / '.zcode' / 'agents' / 'swarm-executor.md').is_file())
             self.assertFalse((Path(folder) / 'home' / '.zcode' / 'agents' / 'swarm-executor.md').read_text(encoding='utf-8').count('# ') != 1)
+
+
+class DispatchCliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.plan = good()
+
+    def cli(self, command='check', *args, code=0):
+        (self.root / 'plan.json').write_text(json.dumps(self.plan), encoding='utf-8')
+        proc = subprocess.run([sys.executable, plan.__file__, command, 'plan.json', *args], cwd=self.root,
+                              capture_output=True, encoding='utf-8')
+        self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
+        return proc.stdout if command == 'brief' and code == 0 else json.loads(proc.stdout)
+
+    def test_identity_aliases_and_same_named_nested_members(self):
+        self.plan['tasks'][3]['owner'] = '/root/alice/'
+        self.assertIn('independent', ' '.join(self.cli(code=1)['errors']))
+        self.plan['tasks'][1]['owner'] = 'dev/alice'
+        self.plan['tasks'][3]['owner'] = '/root/qa/alice'
+        config = self.cli('members', '--thread-id', 't')['membersFile']['members']
+        self.assertIn('/root/dev/alice', config)
+        self.assertIn('/root/qa/alice', config)
+        cases = [{'id': 'qa', 'path': '/root/qa/alice', 'name': 'alice', 'stageId': 'verify'},
+                 {'id': 'dev', 'path': '/root/dev/alice', 'name': 'alice', 'stageId': 'build'}]
+        state_path = self.root / 'state.json'
+        state_path.write_text(json.dumps({'members': cases}), encoding='utf-8')
+        self.assertTrue(self.cli('verify', '--state', 'state.json')['ok'])
+        state_path.write_text(json.dumps({'members': [cases[0], dict(cases[0], id='qa2')]}), encoding='utf-8')
+        self.assertIn('multiple real members', ' '.join(self.cli('verify', '--state', 'state.json', code=1)['problems']))
+
+    def test_native_id_is_exact_and_aliases_cannot_hide_self_review(self):
+        self.plan['tasks'][1]['owner'] = 'native-a'
+        state_path = self.root / 'state.json'
+        actual = {'id': 'native-a', 'path': '/root/api', 'stageId': 'build'}
+        state_path.write_text(json.dumps({'members': [actual]}), encoding='utf-8')
+        self.assertTrue(self.cli('verify', '--state', 'state.json')['ok'])
+        self.plan['tasks'][3]['owner'] = '/root/api'
+        result = self.cli('verify', '--state', 'state.json', code=1)
+        self.assertIn('not independent of a', ' '.join(result['problems']))
+        other = dict(actual, id='other', path='/root/native-a')
+        state_path.write_text(json.dumps({'members': [actual, other]}), encoding='utf-8')
+        result = self.cli('verify', '--state', 'state.json', code=1)
+        self.assertIn('multiple real members match owner native-a', ' '.join(result['problems']))
+
+    def test_mixed_write_scopes_and_clean_checkout_inputs(self):
+        self.plan['tasks'][2]['writes'] = [str(self.root / 'src/api/routes.py')]
+        self.assertIn('parallel', ' '.join(self.cli(code=1)['errors']))
+        self.plan['tasks'][2]['writes'] = ['src/ui']
+        self.plan['tasks'][3]['reads'] = ['src/api/future.py', str(self.root / 'src/ui/future.py')]
+        self.cli('brief', '--task', 'a')
+        self.plan['tasks'][3]['reads'] = ['unrelated/src/api/future.py']
+        self.assertIn('does not exist', ' '.join(self.cli(code=1)['errors']))
+
+    def test_reports_have_unique_write_exceptions(self):
+        text = self.cli('brief', '--task', 'a')
+        self.assertIn('另可写下列回报文件', text)
+        self.plan['tasks'][1]['report'] = 'evidence/shared.md'
+        self.plan['tasks'][2]['report'] = str(self.root / 'evidence/shared.md')
+        self.assertIn('report paths overlap', ' '.join(self.cli(code=1)['errors']))
+        self.plan['tasks'][2]['report'] = 'evidence/b.md'
+        self.plan['tasks'][3]['report'] = 'src/api/output.py'
+        self.assertIn('overlaps product writes', ' '.join(self.cli(code=1)['errors']))
+        self.plan['tasks'][3]['report'] = 'evidence/review.md'
+        self.plan['tasks'][3]['reads'] = ['evidence/shared.md']
+        self.assertTrue(self.cli()['ok'])
 
 
 if __name__ == '__main__':

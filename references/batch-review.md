@@ -26,6 +26,8 @@ python3 <skill-dir>/scripts/swarm_batch.py status --workspace <project> --run-di
 4. 原父节点核对实际交付后，用 `settled` 绑定批次内证据文件的散列。
 5. 复核任务在 `intent` 中加 `--binding-id`，使用 `review-input` 生成的当前版本绑定。
 
+**已交稿后的作者返修。** 独立复核者把修改意见写到批次的 `approvals/`。原父节点沿用作者任务 ID，例如第 1 次尝试已结算时，运行 `checkpoint --task-id write-story --attempt 2 --parent-id <原父节点> --state intent --revision-request approvals/revise-1.md`，并传入原批次的 workspace 和 run-dir。工具核对上次结算证据，把旧证据和此次意见按内容散列保存；首次取得 `may_dispatch: true` 后，向回执中 `revision.agent_id` 对应的原作者续派。仍按 `dispatched`、`settled` 登记。对同一尝试重放不会再次授权，同一份意见也不能开启另一轮返修。再次提出修改时保存新一轮的独立意见。
+
 **状态检查。** `status --brief` 只读已登记任务和封存状态，返回证据路径和续跑建议；宿主负责核实原生状态。已开工但缺少断点的旧批次，仍从原生产物、回报和交接记录核对；已登记断点的批次走状态检查接续。
 
 | 显示的下一步 | 处理方式 |
@@ -61,7 +63,8 @@ python3 <skill-dir>/scripts/swarm_batch.py status --workspace <project> --run-di
 
 - 每个文件的 UTF-8 文本等于该路径的 head 加同组的 body，保留原本的换行、标题、标点和字词；任何不完全相同的正文分开显示。
 - sources 路径相对工作区；artifacts 路径相对 run，去掉第一个分类目录后取原物。
-- 二进制源列在 `read_separately`，必须用对应工具实读；长输出须按原物分段补完。复验时重新生成并完整审读。
+- 二进制源列在 `read_separately`，用对应工具实读。长输出按原物分段补完。
+- 同一复核者已经完整审过上一版且能确定影响范围时，运行 `review-input --since-binding <已读版本 ID>`。回执给出修改文件的完整正文、与之声明等价的文件和未变省略项数量。语义上还依赖其他材料时，可多次传入 `--include sources/inputs/requirements.md` 或 `--include artifacts/candidates/related.md` 取回关联原件。首次审阅、换复核者、上下文丢失或关联不明确时，使用普通 `review-input` 取得全量。复验取得的新 binding 始终覆盖全批，逐项完成冻结的检查后重新签核。
 - 读者亲写报告后执行下面的命令，逐项列出自己确认通过的检查，再执行 `seal`：
 
 ```sh

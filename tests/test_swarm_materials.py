@@ -43,7 +43,7 @@ class MapTests(unittest.TestCase):
             structure = mat.file_map(root / 'docs' / 'outline.md', root)
             self.assertEqual(structure['path'], 'docs/outline.md')
             self.assertEqual([s['heading'] for s in structure['sections']], ['L1 总纲', 'L5 第一节', 'L9 第二节', 'L12 细目'])
-            self.assertEqual([s['lines'] for s in structure['sections']], [[1, 14], [5, 8], [9, 14], [12, 14]])
+            self.assertEqual([s['lines'] for s in structure['sections']], [[1, 13], [5, 8], [9, 13], [12, 13]])
             self.assertEqual(structure['sections'][1]['chars'], len('## 第一节') + len('alpha one') + len('alpha two'))
             self.assertNotIn('alpha one', json.dumps(structure))
 
@@ -152,7 +152,7 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(index['sources'], [{'path': large.resolve().as_posix(),
                                                  'lines': list(range(1, 66)) + [67]}])
             self.assertEqual(Path(index['sources'][0]['path']).read_text(encoding='utf-8'), content)
-            log_path = root / mat.MATERIALS_DIR / 'a.scope.log'
+            log_path = Path(first['output']).with_name('a.scope.log')
             self.assertEqual([json.loads(line)['hits'] for line in log_path.read_text().splitlines()], [66, 66])
 
     def test_concurrent_extracts_publish_separate_full_indexes(self):
@@ -181,7 +181,8 @@ class ExtractTests(unittest.TestCase):
 
             result = mat.extract(plan, 'a', ['alpha'], None, root)
             self.assertEqual(result['hits'], 3)
-            self.assertEqual(Path(result['output']).name, 'a.extract-2.json')
+            self.assertEqual(Path(result['output']).name, 'a.extract-1.json')
+            self.assertNotEqual(Path(result['output']).parent, old_output.parent)
             self.assertEqual(old_output.read_text(encoding='utf-8'), 'previous partial output\n')
 
     def test_cli_returns_index_and_ignores_legacy_limits(self):
@@ -210,6 +211,187 @@ class ExtractTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as buffer:
                 self.assertEqual(mat.main(['materials', str(root / 'plan.json'), '--task', 'nope']), 2)
             self.assertIn('unknown task', buffer.getvalue())
+
+
+class ReadingCliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root, self.plan = workspace(temp.name)
+        self.task = self.plan['tasks'][1]
+        self.scripts = Path(mat.__file__).parent
+
+    def cli(self, *args, code=0, script='swarm_materials.py'):
+        (self.root / 'plan.json').write_text(json.dumps(self.plan), encoding='utf-8')
+        result = subprocess.run([sys.executable, str(self.scripts / script), *args], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, code, (result.stdout, result.stderr))
+        return result.stdout
+
+    def read(self, *args, code=0):
+        return self.cli('read', 'plan.json', '--task', 'a', *args, code=code)
+
+    def test_focused_reads_union_related_full_source_and_full_override(self):
+        lines = [f'unit {n}\n' for n in range(1, 11)]
+        (self.root / 'units.txt').write_text(''.join(lines), encoding='utf-8')
+        self.task.update(readMode='focused', reads=['units.txt#L7-L8', 'units.txt#L2-L4', 'units.txt#L4-L5',
+                                                   'docs/notes.txt'])
+        text = self.read().decode('utf-8')
+        self.assertIn('#L2-L5\n' + ''.join(lines[1:5]), text)
+        self.assertIn('#L7-L8\n' + ''.join(lines[6:8]), text)
+        self.assertEqual(text.count('unit 4\n'), 1)
+        self.assertNotIn('unit 6\n', text)
+        self.assertIn('alpha note\nnothing here\n', text)
+        self.assertIn(''.join(lines), self.read('--full').decode('utf-8'))
+        self.task['reads'].append('units.txt')
+        self.assertIn(''.join(lines), self.read().decode('utf-8'))
+        self.task['reads'].pop()
+        del self.task['readMode']
+        self.assertIn(''.join(lines), self.read().decode('utf-8'))
+
+    def test_current_bounds_and_binary_sources_do_not_return_partial_text(self):
+        self.task.update(readMode='focused', reads=['docs/notes.txt', 'docs/outline.md#L100'])
+        self.assertIn('exceeds', json.loads(self.read(code=2))['error'])
+        (self.root / 'binary.bin').write_bytes(b'\x00\xff')
+        self.task['reads'] = ['docs/notes.txt', 'binary.bin#L1']
+        self.assertIn('UTF-8', json.loads(self.read(code=2))['error'])
+        self.task['reads'][-1] = 'binary.bin'
+        text = self.read().decode('utf-8')
+        self.assertIn('须用相应阅读器完整打开原件', text)
+        self.assertIn('alpha note', text)
+
+    def test_selected_source_lines_preserve_line_endings_and_final_line(self):
+        original = b'outside\r\nselected\r\nwith-cr\rlast-without-newline'
+        (self.root / 'endings.txt').write_bytes(original)
+        self.task.update(readMode='focused', reads=['endings.txt#L2-L4'])
+        self.assertTrue(self.read().endswith(b'#L2-L4\nselected\r\nwith-cr\rlast-without-newline'))
+        self.assertTrue(self.read('--full').endswith(original))
+
+    def test_reviewer_keeps_full_scope_and_dispatch_runs_actual_reader(self):
+        reviewer = self.plan['tasks'][2]
+        reviewer.update(reviews=['up', 'a'], depends_on=['up', 'a'], readMode='focused')
+        self.assertIn('focused for an executor', ' '.join(json.loads(
+            self.cli('check', 'plan.json', code=1, script='swarm_plan.py'))['errors']))
+        del reviewer['readMode']
+        self.task['readMode'] = 'focused'
+        self.cli('materials', 'plan.json', '--task', 'a')
+        brief = self.cli('brief', 'plan.json', '--task', 'a', script='swarm_plan.py').decode('utf-8')
+        line = next(line for line in brief.splitlines() if line.startswith('必读：'))
+        command = line.split(chr(96))[1]
+        args = command if os.name == 'nt' else shlex.split(command)
+        output = subprocess.check_output(args, cwd=self.root)
+        self.assertIn('alpha two', output.decode('utf-8'))
+        self.assertNotIn('beta two', output.decode('utf-8'))
+
+    def test_changed_sources_and_reprepared_index_require_reviewing_the_ranges(self):
+        self.plan['tasks'][2].update(reviews=['up', 'a'], depends_on=['up', 'a'])
+        self.task.update(readMode='focused', reads=['docs/outline.md#L5-L7', 'docs/notes.txt'])
+        before = self.cli('brief', 'plan.json', '--task', 'a', code=1, script='swarm_plan.py')
+        self.assertIn('prepare focused materials', json.loads(before)['errors'][0])
+        receipt = json.loads(self.cli('materials', 'plan.json', '--task', 'a'))
+        index = json.loads((self.root / receipt['output']).read_bytes())
+        self.assertTrue(all('sha256' in s for s in index['sources']))
+        args = ['--expect-sources', index['sourceVersion']]
+        self.assertIn(b'alpha two', self.read(*args))
+        target = self.root / 'docs/outline.md'
+        target.write_text('inserted line\n' + OUTLINE, encoding='utf-8')
+        self.assertIn('focused source changed', json.loads(self.read(*args, code=2))['error'])
+        self.assertIn(b'inserted line', self.read(*args, '--full'))
+        self.cli('materials', 'plan.json', '--task', 'a')
+        self.assertIn('changed since dispatch', json.loads(self.read(*args, code=2))['error'])
+        target.write_text('short', encoding='utf-8')
+        self.assertIn(b'short', self.read(*args, '--full'))
+
+    def test_map_has_bounded_receipt_complete_persistent_index_and_paging(self):
+        routes = self.root / 'routes.md'
+        routes.write_text(''.join(f'## Route {n:04d}\n' for n in range(1, 2001)), encoding='utf-8')
+        raw = self.cli('map', 'routes.md')
+        short = json.loads(raw)
+        self.assertEqual((short['files'], short['sections']), (1, 2000))
+        self.assertLess(len(raw), 500)
+        index = json.loads((self.root / short['output']).read_bytes())
+        legacy = json.loads(self.cli('map', 'routes.md', '--full'))
+        self.assertEqual((short['lines'], index[0]['sections'][-1]['lines']), (2000, [2000, 2000]))
+        self.assertEqual((legacy[0]['lines'], legacy[0]['sections'][-1]['lines']), (2001, [2000, 2001]))
+        legacy[0]['lines'] -= 1
+        legacy[0]['sections'][-1]['lines'][1] -= 1
+        self.assertEqual(legacy, index)
+        page = json.loads(self.cli('map', 'routes.md', '--offset', '1998', '--limit', '5'))
+        self.assertEqual([s['heading'] for s in page['preview']], ['L1999 Route 1999', 'L2000 Route 2000'])
+        self.assertEqual(index[0]['sections'][-1]['heading'], 'L2000 Route 2000')
+        self.assertIn('0–50', json.loads(self.cli('map', 'routes.md', '--limit', '51', code=2))['error'])
+
+    def test_map_last_section_can_be_dispatched_and_read(self):
+        self.plan['tasks'][2].update(reviews=['up', 'a'], depends_on=['up', 'a'])
+        target = self.root / 'manual.md'
+        for separator, ending in ((b'\n', b''), (b'\n', b'\n'), (b'\r\n', b'\r\n'), (b'\r', b'\r')):
+            with self.subTest(separator=separator, ending=ending):
+                final = b'## End' + separator + b'last line' + ending
+                target.write_bytes(b'## Start' + separator + final)
+                receipt = json.loads(self.cli('map', 'manual.md', '--offset', '1', '--limit', '1'))
+                section = receipt['preview'][0]
+                stored = json.loads((self.root / receipt['output']).read_bytes())[0]
+                self.assertEqual((receipt['lines'], stored['lines'], section['lines']), (3, 3, [2, 3]))
+                self.assertEqual(section['lines'], stored['sections'][-1]['lines'])
+                first, last = section['lines']
+                self.task.update(readMode='focused', reads=[f'{section["path"]}#L{first}-L{last}'])
+                self.cli('materials', 'plan.json', '--task', 'a')
+                brief = self.cli('brief', 'plan.json', '--task', 'a', script='swarm_plan.py').decode('utf-8')
+                line = next(line for line in brief.splitlines() if line.startswith('必读：'))
+                command = line.split(chr(96))[1]
+                result = subprocess.check_output(command if os.name == 'nt' else shlex.split(command), cwd=self.root)
+                self.assertTrue(result.endswith(final))
+        target.write_bytes(b'')
+        empty = json.loads(self.cli('map', 'manual.md', '--limit', '1'))
+        self.assertEqual((empty['lines'], empty['sections'], empty['preview']), (0, 0, []))
+        self.assertEqual(json.loads(self.cli('map', 'manual.md', '--full'))[0]['lines'], 1)
+
+
+class RunIsolationCliTests(unittest.TestCase):
+    def test_plan_path_revision_and_run_id_isolate_dispatch_artifacts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, plan = workspace(folder)
+            plan['tasks'][2]['reviews'].append('up')
+            plan['tasks'][2]['depends_on'].append('up')
+            plan['tasks'][1]['keywords'] = ['alpha']
+            scripts = Path(mat.__file__).parent
+
+            def cli(script, *args, code=0):
+                result = subprocess.run([sys.executable, str(scripts / script), *args], cwd=root,
+                                        capture_output=True, encoding='utf-8')
+                self.assertEqual(result.returncode, code, (result.stdout, result.stderr))
+                return result.stdout
+
+            def prepare(path):
+                (root / path).write_text(json.dumps(plan), encoding='utf-8')
+                brief = cli('swarm_plan.py', 'brief', path, '--task', 'a')
+                receipt = json.loads(cli('swarm_materials.py', 'materials', path, '--task', 'a'))
+                self.assertIn(receipt['output'], brief)
+                report = brief.split('完整报告写入 ')[-1].split('；')[0]
+                return receipt, report
+
+            first, first_report = prepare('a.json')
+            first_path = root / first['output']
+            original = first_path.read_bytes()
+            second, second_report = prepare('b.json')
+            self.assertNotEqual(first_path, root / second['output'])
+            self.assertNotEqual(first_report, second_report)
+            self.assertNotEqual(first['evidence']['output'], second['evidence']['output'])
+            (root / 'state.json').write_text('{"members":[]}', encoding='utf-8')
+            summary = json.loads(cli('swarm_plan.py', 'verify', 'a.json', '--state', 'state.json'))['notes']
+            self.assertTrue(any('1 search call(s)' in note for note in summary))
+            old_key = first_path.parent.name
+            plan['tasks'][1]['reads'] = ['docs/notes.txt']
+            changed, changed_report = prepare('a.json')
+            self.assertNotEqual(first['output'], changed['output'])
+            self.assertNotEqual(first_report, changed_report)
+            self.assertEqual(first_path.read_bytes(), original)
+            errors = cli('swarm_materials.py', 'materials', 'a.json', '--task', 'a', '--expect-run', old_key, code=2)
+            self.assertIn('changed since dispatch', errors)
+            plan['runId'] = 'second-dispatch'
+            rerun, _ = prepare('a.json')
+            self.assertNotEqual(rerun['output'], changed['output'])
+            same, _ = prepare('a.json')
+            self.assertEqual(same['output'], rerun['output'])
 
 
 if __name__ == '__main__':

@@ -261,6 +261,21 @@ class Bus:
             raise ValueError('attachment must be a regular file of at most 5 MB')
         return fd, resolved, details.st_size
 
+    @contextmanager
+    def _journal_writer(self):
+        # Called under bus.lock. Seal a torn final line before looking up a
+        # retry or appending another event. A complete JSON value missing only
+        # its newline is recovered; readers already skip incomplete JSON.
+        fd = os.open(self.journal, os.O_CREAT | os.O_APPEND | os.O_RDWR | NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'a+b') as stream:
+            if stream.seek(0, os.SEEK_END):
+                stream.seek(-1, os.SEEK_END)
+                if stream.read(1) != b'\n':
+                    stream.write(b'\n')
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            yield stream
+
     def publish(self, sender, text, mentions, attachments, roster, client_id=None,
                 native_dispatch=False, lease_seconds=MAX_NATIVE_LEASE):
         members, aliases = roster_index(roster)
@@ -307,9 +322,20 @@ class Bus:
             if any(members[target]['parentId'] != sender_id for target in target_ids):
                 raise ValueError('native dispatch owner must be the direct parent of every recipient')
         client_key = hashlib.sha256((sender_id + '\x00' + client_id).encode()).hexdigest() if client_id else None
-        with self._lock():
-            if client_key and (self.root / 'clients' / client_key).exists():
-                return self._load(self._read_json(self.root / 'clients' / client_key)['id'])
+        with self._lock(), self._journal_writer() as journal:
+            if client_key:
+                client_file = self.root / 'clients' / client_key
+                if client_file.exists():
+                    return self._load(self._read_json(client_file)['id'])
+                # The journal commit can survive an interrupted client-file write.
+                # Consult the complete, incremental journal index before publishing.
+                with self._pending_index() as db:
+                    self._catch_up(db)
+                    existing = db.execute('SELECT event FROM published_clients WHERE sender = ? AND client = ?',
+                                          (sender_id, client_id)).fetchone()
+                if existing:
+                    self._atomic(client_file, {'id': existing[0]})
+                    return self._load(existing[0])
             ident, at = str(uuid.uuid4()), now()
             folder = self.root / 'artifacts' / ident
             folder.mkdir(mode=0o700)
@@ -361,17 +387,11 @@ class Bus:
                     stream.write(body)
                 self._atomic(folder / 'manifest.json', event)
                 line = (json.dumps(event, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
-                fd = os.open(self.journal, os.O_CREAT | os.O_APPEND | os.O_WRONLY | NOFOLLOW, 0o600)
-                try:
-                    with os.fdopen(fd, 'ab') as journal:
-                        journal.write(line)
-                        journal.flush()
-                        os.fsync(journal.fileno())
-                except BaseException:
-                    # An I/O failure can leave a journal fragment; readers skip incomplete lines.
-                    raise
+                journal.write(line)
+                journal.flush()
+                os.fsync(journal.fileno())
                 if client_key:
-                    self._atomic(self.root / 'clients' / client_key, {'id': ident})
+                    self._atomic(client_file, {'id': ident})
                 return event
             except BaseException:
                 # Preserve a completed handoff if it may already have reached the journal.
@@ -457,8 +477,8 @@ class Bus:
 
     @contextmanager
     def _pending_index(self):
-        # Called under bus.lock. Advance the journal cursor and the pending set in
-        # one transaction, including on first open of a pre-index installation.
+        # Called under bus.lock. Update the pending set, retry keys and journal
+        # cursor in a single transaction, including on first open of an old bus.
         path = self.root / 'pending.sqlite3'
         if path.is_symlink():
             raise ValueError('invalid pending index')
@@ -467,6 +487,8 @@ class Bus:
             with db:
                 db.execute('CREATE TABLE IF NOT EXISTS pending (event TEXT UNIQUE NOT NULL)')
                 db.execute('CREATE TABLE IF NOT EXISTS cursor (id INTEGER PRIMARY KEY, offset INTEGER NOT NULL)')
+                db.execute('CREATE TABLE IF NOT EXISTS published_clients '
+                           '(sender TEXT NOT NULL, client TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY (sender, client))')
                 yield db
         finally:
             db.close()
@@ -476,10 +498,13 @@ class Bus:
             return
         fd = os.open(self.journal, os.O_RDONLY | NOFOLLOW)
         with os.fdopen(fd, 'rb') as stream:
-            row = db.execute('SELECT offset FROM cursor WHERE id = 1').fetchone()
+            # Cursor 1 belongs to older pending-only readers. Bootstrap both
+            # indexes from the full journal even if an older reader is still live.
+            row = db.execute('SELECT offset FROM cursor WHERE id = 2').fetchone()
             offset = row[0] if row else 0
-            if os.fstat(fd).st_size < offset:
+            if not row or os.fstat(fd).st_size < offset:
                 db.execute('DELETE FROM pending')
+                db.execute('DELETE FROM published_clients')
                 offset = 0
             stream.seek(offset)
             committed = offset
@@ -491,10 +516,14 @@ class Bus:
                     event = json.loads(line)
                 except (ValueError, UnicodeError):
                     continue
-                if isinstance(event, dict) and event.get('kind') == 'submission' and event.get('to'):
-                    db.execute('INSERT OR IGNORE INTO pending VALUES (?)', (event_id(event['id']),))
+                if isinstance(event, dict) and event.get('kind') == 'submission':
+                    if event.get('to'):
+                        db.execute('INSERT OR IGNORE INTO pending VALUES (?)', (event_id(event['id']),))
+                    if isinstance(event.get('clientId'), str) and isinstance(event.get('from'), str):
+                        db.execute('INSERT OR IGNORE INTO published_clients VALUES (?, ?, ?)',
+                                   (event['from'], event['clientId'], event_id(event['id'])))
             if not row or committed != row[0]:
-                db.execute('INSERT OR REPLACE INTO cursor VALUES (1, ?)', (committed,))
+                db.execute('INSERT OR REPLACE INTO cursor VALUES (2, ?)', (committed,))
 
     def pending_wakes(self, include_claimed=True, *, include_text=True, event_ids=None):
         pending = []

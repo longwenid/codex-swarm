@@ -1,10 +1,13 @@
 """Regression tests for native telemetry, durable dispatch and bounded handoffs."""
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
+from textwrap import dedent
 from threading import Thread
 import unittest
 
@@ -213,7 +216,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(self.bus.pending_wakes())
 
     def test_existing_queue_survives_both_history_limits_and_status_transitions(self):
-        first = self.bus.publish('human', 'old handoff', ['worker', 'lead'], [], self.roster)
+        first = self.bus.publish('human', 'old handoff', ['worker', 'lead'], [], self.roster, 'legacy')
         self.bus.ack(first['id'], 'lead', 'received')
         # Build a pre-index journal with real public posts. The old delivery must
         # survive both the byte cap and the row cap on its first indexed read.
@@ -221,7 +224,18 @@ class RuntimeTests(unittest.TestCase):
             self.bus.publish('human', 'public-' + str(i) + ' ' + 'x' * 4200, [], [], self.roster)
         self.assertGreater(self.bus.journal.stat().st_size, MAX_JOURNAL_READ)
         self.assertNotIn(first['id'], {row['id'] for row in self.bus.events(limit=2000)})
+        # A previous release indexed the whole journal for pending deliveries,
+        # but died before writing this sender's client receipt.
+        next((self.bus.root / 'clients').iterdir()).unlink()
+        with sqlite3.connect(self.bus.root / 'pending.sqlite3') as legacy:
+            legacy.execute('DROP TABLE published_clients')
+            legacy.execute('DELETE FROM cursor')
+            legacy.execute('INSERT OR IGNORE INTO pending VALUES (?)', (first['id'],))
+            legacy.execute('INSERT INTO cursor VALUES (1, ?)', (self.bus.journal.stat().st_size,))
         new_bus = Bus(self.workspace, 'r')
+        retry = new_bus.publish('human', 'old handoff', ['worker', 'lead'], [], self.roster, 'legacy')
+        self.assertEqual(retry['id'], first['id'])
+        self.assertEqual(retry['delivery']['lead']['status'], 'received')
         self.assertEqual([(j['eventId'], j['targetId']) for j in new_bus.pending_wakes()], [(first['id'], 'worker')])
         self.assertEqual(new_bus.inbox('worker', ident=first['id'])['events'][0]['status'], 'queued')
         self.assertEqual(len(new_bus.inbox('worker')['events']), 10)
@@ -232,6 +246,64 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(self.bus.pending_wakes()), 1)
         new_bus.ack(first['id'], 'worker', 'received')
         self.assertFalse(self.bus.pending_wakes())
+
+    def test_committed_handoff_survives_process_death_before_client_receipt(self):
+        # Terminate the writer at the old crash window with no Python cleanup.
+        script = dedent('''
+            import json, os, sys
+            sys.path.insert(0, sys.argv[1])
+            from swarm_bus import Bus
+            bus = Bus(sys.argv[2], 'r')
+            save = bus._atomic
+            def crash_before_receipt(path, value):
+                if path.parent == bus.root / 'clients':
+                    os._exit(37)
+                save(path, value)
+            bus._atomic = crash_before_receipt
+            bus.publish('human', 'handoff', ['worker'], ['draft.txt'], json.loads(sys.argv[3]), 'same')
+        ''')
+        source = self.workspace / 'draft.txt'
+        source.write_text('original')
+        stopped = subprocess.run([sys.executable, '-c', script, str(ROOT / 'scripts'),
+                                  str(self.workspace), json.dumps(self.roster)], timeout=10)
+        self.assertEqual(stopped.returncode, 37)
+        first, = self.bus.events()
+        source.unlink()  # Retries must return the original attachment snapshot.
+
+        def retry(_):
+            bus = Bus(self.workspace, 'r')
+            return bus.publish('human', 'handoff', ['worker'], ['draft.txt'], self.roster, 'same')['id']
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(retry, range(2))), [first['id']] * 2)
+        self.assertEqual([e['id'] for e in self.bus.events()], [first['id']])
+        self.assertEqual([j['eventId'] for j in self.bus.pending_wakes()], [first['id']])
+        self.assertEqual(self.bus.read_handoff_file(first['id'], 0), b'original')
+        other = self.bus.publish('lead', 'independent', ['worker'], [], self.roster, 'same')
+        self.assertNotEqual(other['id'], first['id'])
+
+    def test_partial_tail_does_not_hide_the_next_committed_event(self):
+        before = self.bus.publish('human', 'before', ['worker'], [], self.roster)
+        self.bus.pending_wakes()  # An existing pending cursor precedes the torn bytes.
+        with self.bus.journal.open('ab') as stream:
+            stream.write(b'{"kind":"submission","text":"\xe4')
+        restarted = Bus(self.workspace, 'r')
+        after = restarted.publish('human', 'after', ['worker'], [], self.roster, 'after')
+        retry = restarted.publish('human', 'after', ['worker'], [], self.roster, 'after')
+        self.assertEqual(retry['id'], after['id'])
+        ids = [before['id'], after['id']]
+        self.assertEqual([e['id'] for e in restarted.events()], ids)
+        self.assertEqual([e['id'] for e in restarted.inbox('worker')['events']], ids)
+        self.assertEqual([j['eventId'] for j in restarted.pending_wakes()], ids)
+
+    def test_complete_json_tail_missing_newline_is_recovered_before_key_lookup(self):
+        first = self.bus.publish('human', 'public note', [], [], self.roster, 'same')
+        next((self.bus.root / 'clients').iterdir()).unlink()
+        self.bus.journal.write_bytes(self.bus.journal.read_bytes()[:-1])
+        retry = Bus(self.workspace, 'r').publish('human', 'public note', [], [], self.roster, 'same')
+        self.assertEqual(retry['id'], first['id'])
+        self.assertEqual([e['id'] for e in self.bus.inbox()['events']], [first['id']])
+        self.assertEqual(self.bus.pending_wakes(), [])
 
     def test_delayed_host_result_finishes_only_its_reserved_attempt(self):
         event = self.bus.publish('human', 'handoff', ['worker'], [], self.roster)

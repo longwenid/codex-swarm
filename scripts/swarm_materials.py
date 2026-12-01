@@ -4,7 +4,8 @@
 Writes only under work/swarm/materials/ inside the workspace. It never starts agents, reads host
 databases or touches the board, and stdout stays short so the caller's context stays small.
 
-    python swarm_materials.py map <file> [...]                                   # structure: sizes, headings, section ranges
+    python swarm_materials.py map <file> [...]                                   # sizes and path to full section index
+    python swarm_materials.py read <plan.json> --task <id> [--full]             # original text for this reading scope
     python swarm_materials.py materials <plan.json> --task <id>                  # write references to the original files
     python swarm_materials.py extract <plan.json> --task <id> --patterns-file <f> [--files ...]
 
@@ -12,16 +13,22 @@ databases or touches the board, and stdout stays short so the caller's context s
 in the selected files and records the lookup in the scope log. Members read the original files.
 """
 import argparse
+import hashlib
+import io
 import json
 import re
+import shutil
 import sys
 import tempfile
 from datetime import datetime
+from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from swarm_batch import exclusive_file_lock  # noqa: E402
-from swarm_plan import MATERIALS_DIR, line_count, load, material_index_name, parse_read  # noqa: E402
+from swarm_plan import (DEFAULT_PLAN, MATERIALS_DIR, line_count, load, material_index_name, parse_read, read_mode,
+                        run_key, task_filename)  # noqa: E402
 
 HEADING = re.compile(r'^(#{1,6})\s+(.*)$')
 TEXT_SUFFIXES = {'.md', '.txt', '.json', '.py', '.js', '.ts', '.mjs', '.cjs', '.html', '.css', '.yaml', '.yml',
@@ -41,24 +48,47 @@ def relpath(path, workspace):
         return Path(path).as_posix()
 
 
-def read_lines(path):
-    with open(path, encoding='utf-8', errors='replace') as handle:
-        return handle.read().replace('\r\n', '\n').split('\n')
-
-
-def file_map(path, workspace):
+def file_map(path, workspace, legacy_eof=False):
     """Sizes and headings only: enough to plan line ranges without reading the body."""
-    lines = read_lines(path)
-    marks = [(i + 1, len(m.group(1)), m.group(2).strip()) for i, line in enumerate(lines) for m in [HEADING.match(line)] if m]
-    sections = []
-    for idx, (lineno, level, title) in enumerate(marks):
-        end = len(lines)
-        for nxt_lineno, nxt_level, _ in marks[idx + 1:]:
-            if nxt_level <= level:
-                end = nxt_lineno - 1
-                break
-        sections.append({'heading': f'L{lineno} {title}', 'lines': [lineno, end], 'chars': sum(len(l) for l in lines[lineno - 1:end])})
-    return {'path': relpath(path, workspace), 'lines': len(lines), 'chars': sum(len(l) for l in lines), 'sections': sections}
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        lines = handle.read().split('\n')
+    if not legacy_eof and lines[-1] == '':
+        lines.pop()
+    sections, open_sections, chars = [], [], [0]
+    for number, line in enumerate(lines, 1):
+        chars.append(chars[-1] + len(line))
+        heading = HEADING.match(line)
+        if heading:
+            level = len(heading.group(1))
+            while open_sections and open_sections[-1][0] >= level:
+                _, previous = open_sections.pop()
+                previous['lines'][1] = number - 1
+            section = {'heading': f'L{number} {heading.group(2).strip()}', 'lines': [number, len(lines)]}
+            sections.append(section)
+            open_sections.append((level, section))
+    for section in sections:
+        first, last = section['lines']
+        section['chars'] = chars[last] - chars[first - 1]
+    return {'path': relpath(path, workspace), 'lines': len(lines), 'chars': chars[-1], 'sections': sections}
+
+
+def map_receipt(files, workspace, limit, offset, full):
+    if not 0 <= limit <= 50 or offset < 0:
+        raise ValueError('map --limit must be 0–50 and --offset must be nonnegative')
+    index = [file_map(resolve(name, workspace), workspace, legacy_eof=full) for name in files]
+    if full:
+        return index
+    digest = hashlib.sha256(json.dumps(index, ensure_ascii=False).encode('utf-8')).hexdigest()[:32]
+    output = Path(workspace) / MATERIALS_DIR / 'maps' / f'{digest}.json'
+    write_index(output, index)
+    receipt = {'files': len(index), 'sections': sum(len(f['sections']) for f in index),
+               'lines': sum(f['lines'] for f in index), 'chars': sum(f['chars'] for f in index),
+               'output': output.as_posix()}
+    if limit:
+        entries = ({'path': file['path'], **s, 'heading': s['heading'][:160]}
+                   for file in index for s in file['sections'])
+        receipt['preview'] = list(islice(entries, offset, offset + limit))
+    return receipt
 
 
 def write_index(path, data):
@@ -72,6 +102,7 @@ def write_index(path, data):
 
 
 def task_of(plan, task_id):
+    task_filename(task_id)
     tasks = {t['id']: t for t in plan.get('tasks', [])}
     if task_id not in tasks:
         raise ValueError(f'unknown task {task_id}')
@@ -103,10 +134,10 @@ def sources_of(plan, task, given, workspace):
     return sorted(paths)
 
 
-def extract(plan, task_id, patterns, files, workspace):
+def extract(plan, task_id, patterns, files, workspace, plan_path=DEFAULT_PLAN):
     """Index all matching line locations in the selected source files."""
     task = task_of(plan, task_id)
-    out_dir = Path(workspace) / MATERIALS_DIR
+    out_dir = Path(workspace) / MATERIALS_DIR / run_key(plan, plan_path, workspace)
     paths = sources_of(plan, task, files, workspace)
     keywords = {p.strip().lower() for p in patterns if p.strip() and not p.strip().startswith('#')}
     if not keywords:
@@ -137,10 +168,11 @@ def extract(plan, task_id, patterns, files, workspace):
     return summary
 
 
-def materials(plan, task_id, workspace):
-    """Prepare references to complete files for the member who needs to read them."""
-    task = task_of(plan, task_id)
+def source_references(task, workspace, check_bounds=True):
+    """Resolve all inputs and check hints. A bare path overrides a range for focused reads."""
+    mode = read_mode(task)
     sources = {}
+    whole = set()
     for entry in task.get('reads') or []:
         parsed = parse_read(entry)
         if parsed is None:
@@ -150,19 +182,125 @@ def materials(plan, task_id, workspace):
         if not target.is_file():
             raise ValueError(f'reads path is not a file: {path} (upstream products must exist before dispatch)')
         source = sources.setdefault(target, {'path': target.as_posix()})
-        if first is not None:
-            total = line_count(target)
-            if last > total:
-                raise ValueError(f'reads range L{first}-L{last} exceeds {path} ({total} lines)')
+        if first is None:
+            whole.add(target)
+        else:
             hints = source.setdefault('focus', [])
             if [first, last] not in hints:
                 hints.append([first, last])
+    for path, source in sources.items():
+        hints = source.get('focus')
+        if hints:
+            first, last = max(hints, key=lambda bounds: bounds[1])
+            if check_bounds:
+                total = line_count(path)
+                if last > total:
+                    raise ValueError(f'reads range L{first}-L{last} exceeds {path} ({total} lines)')
+            if mode == 'focused' and path in whole:
+                del source['focus']
+    return list(sources.values())
 
-    index = {'task': task_id, 'sources': list(sources.values())}
+
+def source_hash(path, snapshot=None):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+            if snapshot is not None:
+                snapshot.write(block)
+    return digest.hexdigest()
+
+
+@contextmanager
+def source_text(path, expected):
+    if expected is None:
+        with path.open(encoding='utf-8', newline='') as text:
+            yield text
+        return
+    # Return ranges from precisely the bytes checked, even if the original changes during dispatch.
+    with tempfile.TemporaryFile() as snapshot:
+        if source_hash(path, snapshot) != expected:
+            raise ValueError(f'focused source changed: {path}; review the ranges and regenerate materials')
+        snapshot.seek(0)
+        with io.TextIOWrapper(snapshot, encoding='utf-8', newline='') as text:
+            yield text
+
+
+def write_source(text, source, focused):
+    path = Path(source['path'])
+    intervals = []
+    for first, last in sorted(source.get('focus', []) if focused else []):
+        if intervals and first <= intervals[-1][1] + 1:
+            intervals[-1][1] = max(intervals[-1][1], last)
+        else:
+            intervals.append([first, last])
+    position = text.tell()
+    try:
+        with source_text(path, source.get('sha256')) as original:
+            text.write(f'\n{path}\n')
+            cursor = 1
+            for first, last in intervals or [(1, None)]:
+                if last is not None:
+                    text.write(f'\n#L{first}-L{last}\n')
+                lines = islice(original, first - cursor, None if last is None else last - cursor + 1)
+                count = 0
+                for line in lines:
+                    if '\x00' in line:
+                        raise UnicodeError('binary material')
+                    text.write(line)
+                    count += 1
+                if last is not None:
+                    if count != last - first + 1:
+                        raise ValueError(f'reads range L{first}-L{last} no longer exists in {path}')
+                    cursor = last + 1
+    except UnicodeError as error:
+        if intervals:
+            raise ValueError(f'ranged source must be UTF-8 text: {path}') from error
+        text.seek(position)
+        text.truncate()
+        text.write(f'\n须用相应阅读器完整打开原件：{path}\n')
+
+
+def read_task(plan, task_id, workspace, full, plan_path, expected_sources=None):
+    """Emit the selection atomically; an invalid later file must not yield a partial account."""
+    task = task_of(plan, task_id)
+    focused = task.get('readMode') == 'focused' and not full
+    sources = source_references(task, workspace, check_bounds=not full)
+    if focused:
+        manifest = Path(workspace) / material_index_name(task_id, run_key(plan, plan_path, workspace))
+        if expected_sources or manifest.is_file():
+            if not manifest.is_file():
+                raise ValueError('focused materials missing; review ranges and regenerate the dispatch brief')
+            index = load(manifest)
+            if not index.get('sourceVersion') or (expected_sources and index['sourceVersion'] != expected_sources):
+                raise ValueError('focused materials changed since dispatch; review the ranges and use the new brief')
+            versions = {s['path']: s['sha256'] for s in index['sources']}
+            for source in sources:
+                if source['path'] not in versions:
+                    raise ValueError(f'focused source path changed since dispatch: {source["path"]}')
+                source['sha256'] = versions[source['path']]
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8', newline='') as text:
+        for source in sources:
+            write_source(text, source, focused)
+        text.seek(0)
+        shutil.copyfileobj(text, sys.stdout)
+
+
+def materials(plan, task_id, workspace, plan_path=DEFAULT_PLAN):
+    """Prepare references to files and any explicitly requested reading units."""
+    task = task_of(plan, task_id)
+    sources = source_references(task, workspace)
+    index = {'task': task_id, 'sources': sources}
+    if task.get('readMode') == 'focused':
+        index['readMode'] = 'focused'
+        for source in sources:
+            source['sha256'] = source_hash(source['path'])
+        selection = json.dumps(sources, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+        index['sourceVersion'] = hashlib.sha256(selection.encode('utf-8')).hexdigest()
     result = {'task': task_id, 'sources': len(sources)}
-    output = Path(workspace) / material_index_name(task_id)
+    output = Path(workspace) / material_index_name(task_id, run_key(plan, plan_path, workspace))
     if task.get('role', 'executor') != 'reviewer' and task.get('keywords'):
-        result['evidence'] = extract(plan, task_id, task['keywords'], None, workspace)
+        result['evidence'] = extract(plan, task_id, task['keywords'], None, workspace, plan_path)
         index['evidence'] = result['evidence']['output']
     write_index(output, index)
     result['output'] = output.as_posix()
@@ -175,12 +313,24 @@ def main(argv=None):
             stream.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
-    mapping = sub.add_parser('map', help='print sizes, headings and section ranges without the body')
+    mapping = sub.add_parser('map', help='save the complete heading index and print a short receipt')
     mapping.add_argument('files', nargs='+')
     mapping.add_argument('--workspace', default='.')
+    view = mapping.add_mutually_exclusive_group()
+    view.add_argument('--full', action='store_true', help='print the complete legacy index array')
+    view.add_argument('--limit', type=int, default=0, help='include up to 50 heading previews')
+    mapping.add_argument('--offset', type=int, default=0, help='number of headings to skip in the preview')
+    read = sub.add_parser('read', help='read declared source text; focused tasks receive selected lines and related originals')
+    read.add_argument('plan')
+    read.add_argument('--task', required=True)
+    read.add_argument('--workspace', default='.')
+    read.add_argument('--expect-run', help='require the plan revision named in the dispatch brief')
+    read.add_argument('--expect-sources', help='require the prepared source versions for a focused dispatch')
+    read.add_argument('--full', action='store_true', help='read every referenced file in full')
     mat = sub.add_parser('materials', help='write a list of original source files for one task')
     mat.add_argument('plan')
     mat.add_argument('--task', required=True)
+    mat.add_argument('--expect-run', help='require the plan revision named in the dispatch brief')
     mat.add_argument('--workspace', default='.')
     # Existing launchers may still send these options. Indexes are always complete.
     mat.add_argument('--max-chars', type=int, help=argparse.SUPPRESS)
@@ -188,6 +338,7 @@ def main(argv=None):
     ext = sub.add_parser('extract', help='index every matching line in the selected sources')
     ext.add_argument('plan')
     ext.add_argument('--task', required=True)
+    ext.add_argument('--expect-run', help='require the plan revision named in the dispatch brief')
     ext.add_argument('--patterns-file', required=True, help='one keyword per line; # starts a comment')
     ext.add_argument('--files', nargs='*', help="sources to search; default is plan sourceRoots, then the task's reads")
     ext.add_argument('--workspace', default='.')
@@ -197,15 +348,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'map':
-            print(json.dumps([file_map(Path(f), args.workspace) for f in args.files], ensure_ascii=False, indent=1))
+            print(json.dumps(map_receipt(args.files, args.workspace, args.limit, args.offset, args.full),
+                             ensure_ascii=False, indent=1))
             return 0
         plan = load(args.plan)
+        plan_path = Path(args.plan).resolve()
+        if args.expect_run and args.expect_run != run_key(plan, plan_path, args.workspace):
+            raise ValueError('plan changed since dispatch; request a current brief')
+        if args.command == 'read':
+            if hasattr(sys.stdout, 'reconfigure'):
+                sys.stdout.reconfigure(newline='')
+            read_task(plan, args.task, args.workspace, args.full, plan_path, args.expect_sources)
+            return 0
         if args.command == 'materials':
-            print(json.dumps(materials(plan, args.task, args.workspace), ensure_ascii=False, indent=1))
+            print(json.dumps(materials(plan, args.task, args.workspace, plan_path), ensure_ascii=False, indent=1))
             return 0
         with open(args.patterns_file, encoding='utf-8') as handle:
             patterns = handle.read().splitlines()
-        result = extract(plan, args.task, patterns, args.files, args.workspace)
+        result = extract(plan, args.task, patterns, args.files, args.workspace, plan_path)
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result['hits'] else 3
     except (OSError, ValueError) as error:

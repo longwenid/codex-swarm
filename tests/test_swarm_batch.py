@@ -132,6 +132,60 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result['record']['binding_id'], new_binding)
         self.assertEqual(len(list((self.run / 'checkpoints').glob('*.settled.json'))), 1)
 
+    def test_author_revision_keeps_evidence_and_grants_one_dispatch(self):
+        ck = ['--task-id', 'write-story', '--parent-id', 'root-native']
+        first = [*ck, '--attempt', '1']
+        old_bytes = self.artifact.read_bytes()
+        self.batch_cli('checkpoint', *first, '--state', 'intent')
+        self.batch_cli('checkpoint', *first, '--state', 'dispatched', '--agent-id', 'author-native')
+        self.batch_cli('checkpoint', *first, '--state', 'settled', '--evidence', 'candidates/story.md')
+        (self.run / 'approvals').mkdir()
+        request = 'approvals/revise-1.md'
+        note = b'Add the missing acceptance example.'
+        (self.run / request).write_bytes(note)
+        intent = ['--attempt', '2', '--state', 'intent', '--revision-request', request]
+        self.batch_cli('checkpoint', '--task-id', 'write-story', '--parent-id', 'other', *intent, exit_code=2)
+        self.artifact.write_bytes(b'Unrecorded edit')
+        self.batch_cli('checkpoint', *ck, *intent, exit_code=2)
+        self.artifact.write_bytes(old_bytes)
+        granted = self.batch_cli('checkpoint', *ck, *intent)
+        self.assertTrue(granted['may_dispatch'])
+        self.assertFalse(self.batch_cli('checkpoint', *ck, *intent)['may_dispatch'])
+        revision = self.batch_cli('status', '--brief')['tasks'][0]['revision']
+        self.assertEqual(revision['agent_id'], 'author-native')
+        self.assertEqual(revision['prior_attempt'], 1)
+        second = [*ck, '--attempt', '2']
+        self.batch_cli('checkpoint', *second, '--state', 'dispatched', '--agent-id', 'other', exit_code=2)
+        self.batch_cli('checkpoint', *second, '--state', 'dispatched', '--agent-id', 'author-native')
+        self.artifact.write_text('Updated with an example.')
+        self.batch_cli('checkpoint', *second, '--state', 'settled', '--evidence', 'candidates/story.md')
+        self.assertEqual((self.run / revision['previous_evidence']['snapshot']).read_bytes(), old_bytes)
+        self.assertEqual((self.run / revision['request']['snapshot']).read_bytes(), note)
+        self.assertEqual(self.batch_cli('status', '--brief')['tasks'][0]['next_action'], 'reuse')
+        self.batch_cli('checkpoint', *ck, '--attempt', '3', '--state', 'intent',
+                       '--revision-request', request, exit_code=2)
+
+    def test_interrupted_author_revision_keeps_owner_when_resuming(self):
+        def ck(attempt, state, **kw):
+            return self.helper.checkpoint('write-story', attempt, 'parent', state, **kw)
+        ck(1, 'intent')
+        ck(1, 'dispatched', agent_id='author')
+        ck(1, 'settled', evidence='candidates/story.md')
+        (self.run / 'approvals').mkdir()
+        (self.run / 'approvals/revise.md').write_text('Change the ending.')
+        ck(2, 'intent', revision_request='approvals/revise.md')
+        (self.run / 'recovery.txt').write_text('Parent confirmed native dispatch never ran.')
+        ck(2, 'cleared', evidence='recovery.txt')
+        with self.assertRaisesRegex(ValueError, 'original parent'):
+            self.helper.checkpoint('write-story', 3, 'other-parent', 'intent')
+        resume = ck(3, 'intent')
+        self.assertTrue(resume['may_dispatch'])
+        self.assertEqual(resume['record']['revision']['agent_id'], 'author')
+        self.assertFalse(ck(3, 'intent')['may_dispatch'])
+        with self.assertRaisesRegex(ValueError, 'original author'):
+            ck(3, 'dispatched', agent_id='wrong-author')
+        ck(3, 'dispatched', agent_id='author')
+
     def test_status_recovers_seal_when_closeout_write_was_interrupted(self):
         self.approve()
         approvals = ['approvals/review.json']
@@ -190,6 +244,50 @@ class BatchTests(unittest.TestCase):
         changed = helper.review_input()
         self.assertNotEqual(changed['binding_id'], packet['binding_id'])
         self.assertEqual(len(changed['documents']), 3)
+
+    def test_repeat_review_uses_changes_but_binds_all_files(self):
+        full = self.batch_cli('review-input')
+        prior = full['binding_id']
+        self.approve()
+        self.artifact.write_bytes(b'# Revised\r\nExact body\r\n')
+        delta = self.batch_cli('review-input', '--since-binding', prior)
+        self.assertEqual(delta['documents'], [{'heads': {'artifacts/candidates/story.md': '# Revised\r\n'},
+                                               'body': 'Exact body\r\n'}])
+        self.assertEqual(delta['unchanged_omitted'], 1)
+        self.assertEqual(delta['checks'], full['checks'])
+        self.assertEqual(delta['binding_id'], self.batch_cli('review-input')['binding_id'])
+        self.assertNotEqual(delta['binding_id'], prior)
+        self.batch_cli('seal', '--approval', 'approvals/review.json', exit_code=2)
+        same = self.batch_cli('review-input', '--since-binding', delta['binding_id'])
+        self.assertEqual((same['documents'], same['unchanged_omitted']), ([], 2))
+        related = self.batch_cli('review-input', '--since-binding', prior, '--include', 'sources/inputs/source.md')
+        self.assertEqual(related['documents'], self.batch_cli('review-input')['documents'])
+        self.batch_cli('review-input', '--since-binding', prior, '--include', 'sources/unknown', exit_code=2)
+        self.batch_cli('review-input', '--since-binding', '0' * 64, exit_code=2)
+        (self.run / 'review-bindings' / (prior + '.json')).write_bytes(b'changed')
+        self.batch_cli('review-input', '--since-binding', prior, exit_code=2)
+
+    def test_repeat_review_includes_equivalent_files_and_explicit_binary_inputs(self):
+        run = self.root / 'equivalent'
+        (run / 'candidates').mkdir(parents=True)
+        binary = 'inputs/picture.bin'
+        (self.root / binary).write_bytes(b'\x00\xff')
+        self.spec['sources'].append(binary)
+        names = ['candidates/' + c + '.md' for c in 'abc']
+        self.spec['artifacts'] = [{'path': n, 'author': 'writer', 'format': 'md'} for n in names]
+        self.spec['equivalent'] = [names[1:], names[:2]]
+        (run / 'spec.json').write_bytes(batch.encoded(self.spec))
+        helper = batch.Batch(self.root, 'equivalent')
+        helper.prepare('equivalent/spec.json')
+        for name in names:
+            (run / name).write_text('Heading\n')
+        prior = helper.review_input()['binding_id']
+        (run / names[0]).write_text('# Heading\n')
+        delta = helper.review_input(prior, ['sources/' + binary])
+        docs = {name for group in delta['documents'] for name in group['heads']}
+        self.assertEqual(docs, {'artifacts/' + name for name in names})
+        self.assertEqual(delta['read_separately'], ['sources/' + binary])
+        self.assertEqual(delta['unchanged_omitted'], 1)
 
     def test_explicit_approval_requires_current_read_and_an_independent_complete_verdict(self):
         (self.run / 'approvals').mkdir()

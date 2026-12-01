@@ -262,7 +262,38 @@ class Batch:
             return None
         return digest(encoded(binding))
 
-    def checkpoint(self, task_id, attempt, parent_id, state, *, agent_id=None, evidence=None, binding_id=None):
+    def _revision(self, history, attempt, parent_id, request):
+        previous = history[attempt - 1].get('settled')
+        if not previous or previous['parent_id'] != parent_id or previous.get('binding_id'):
+            raise ValueError('revision requires a settled author attempt owned by the same parent')
+        if relative(request).parts[0] != 'approvals' or request == previous['evidence']['path']:
+            raise ValueError('revision requires separate review feedback under approvals/')
+        feedback = confined(self.run, request).read_bytes()
+        request_hash = digest(feedback)
+        if not feedback.strip():
+            raise ValueError('revision request is empty')
+        for records in history.values():
+            prior = records.get('intent', {}).get('revision', {}).get('request', {})
+            if prior.get('path') == request and prior.get('sha256') == request_hash:
+                raise ValueError('this revision request was already used')
+        original = previous['evidence']
+        original_bytes = confined(self.run, original['path']).read_bytes()
+        if digest(original_bytes) != original['sha256']:
+            raise ValueError('settled author evidence changed before revision')
+
+        def snapshot(name, data, sha):
+            location = f'revision-evidence/{sha}'
+            path = confined(self.run, location)
+            path.parent.mkdir(exist_ok=True)
+            write_identical_or_new(path, data)
+            return {'path': name, 'sha256': sha, 'snapshot': location}
+
+        return {'prior_attempt': attempt - 1, 'agent_id': previous['agent_id'],
+                'previous_evidence': snapshot(original['path'], original_bytes, original['sha256']),
+                'request': snapshot(request, feedback, request_hash)}
+
+    def checkpoint(self, task_id, attempt, parent_id, state, *, agent_id=None, evidence=None,
+                   binding_id=None, revision_request=None):
         if not TASK_ID.fullmatch(task_id) or attempt < 1:
             raise ValueError('checkpoint requires a stable task id and a positive attempt')
         if not parent_id.strip() or (agent_id is not None and (not agent_id.strip() or agent_id == parent_id)):
@@ -275,6 +306,8 @@ class Batch:
             raise ValueError('settled and cleared checkpoints require a run-relative evidence file')
         if binding_id is not None and (state != 'intent' or not valid_hash(binding_id)):
             raise ValueError('supply a valid review binding id on the dispatch intent')
+        if revision_request is not None and (state != 'intent' or attempt < 2 or binding_id is not None):
+            raise ValueError('supply revision feedback only on a subsequent author dispatch intent')
 
         with self.lock():
             prepared = self._prepared_inputs()
@@ -292,6 +325,10 @@ class Batch:
                     raise ValueError('checkpoint requires an intent from the same native parent')
                 if 'binding_id' in intent:
                     record['binding_id'] = intent['binding_id']
+                if 'revision' in intent:
+                    record['revision'] = intent['revision']
+                    if state == 'dispatched' and agent_id != intent['revision']['agent_id']:
+                        raise ValueError('dispatch the revision to the original author')
                 if state == 'dispatched':
                     record['agent_id'] = agent_id
                 elif 'dispatched' in records:
@@ -304,6 +341,14 @@ class Batch:
 
             existing = records.get(state)
             if existing is not None:
+                if revision_request is not None and 'revision' not in existing:
+                    raise ValueError('existing dispatch intent has no revision request')
+                if state == 'intent' and 'revision' in existing:
+                    if revision_request is not None:
+                        prior = existing['revision']['request']
+                        if prior['path'] != revision_request or not self._checkpoint_evidence_matches({'evidence': prior}):
+                            raise ValueError('existing revision request differs')
+                    record['revision'] = existing['revision']
                 if record != existing:
                     raise ValueError('existing checkpoint differs')
                 return {'ok': True, 'idempotent': True, 'may_dispatch': False, 'record': existing}
@@ -319,13 +364,19 @@ class Batch:
                     if (binding_id != self._current_binding_id(prepared) or not saved_binding.is_file()
                             or digest(saved_binding.read_bytes()) != binding_id):
                         raise ValueError('intent requires a saved binding for the current review materials')
-                if latest:
+                if revision_request is not None:
+                    record['revision'] = self._revision(history, attempt, parent_id, revision_request)
+                elif latest:
                     prior = history[latest]
                     cleared = prior.get('cleared')
                     settled = prior.get('settled')
                     stale_review = binding_id and settled and settled.get('binding_id') not in (None, binding_id)
                     if not (cleared or stale_review) or not self._checkpoint_evidence_matches(cleared or settled):
                         raise ValueError('prior attempt must be reconciled before another native dispatch')
+                    if cleared and 'revision' in cleared:
+                        if cleared['parent_id'] != parent_id or binding_id is not None:
+                            raise ValueError('resume the cleared author revision with its original parent')
+                        record['revision'] = cleared['revision']
             elif attempt != latest or 'settled' in records or 'cleared' in records:
                 raise ValueError('checkpoint attempt is already closed or has been superseded')
             elif state == 'settled':
@@ -384,13 +435,48 @@ class Batch:
             return {'ok': True, 'mechanical': 'pass', 'binding_path': str(path)}
         return {'ok': True, 'mechanical': 'pass', 'binding': binding}
 
-    def review_input(self):
+    def _review_delta(self, binding, previous_id, include, spec):
+        if not valid_hash(previous_id):
+            raise ValueError('expected the previous review binding id')
+        path = confined(self.run, f'review-bindings/{previous_id}.json')
+        if not path.is_file():
+            raise ValueError('previous binding was not saved in this run')
+        raw = path.read_bytes()
+        if digest(raw) != previous_id:
+            raise ValueError('previous review binding file changed')
+        previous = parsed(raw)
+        if (previous['spec_sha256'] != binding['spec_sha256'] or previous['sources'] != binding['sources']
+                or previous['artifacts'].keys() != binding['artifacts'].keys()):
+            raise ValueError('previous binding belongs to different review inputs')
+        sources = {'sources/' + name for name in binding['sources']}
+        artifacts = {'artifacts/' + name for name in binding['artifacts']}
+        selected = set(include)
+        if not selected.issubset(sources | artifacts):
+            raise ValueError('included document must be a sources/ or artifacts/ path from this review')
+        selected.update('artifacts/' + name for name, sha in binding['artifacts'].items()
+                        if previous['artifacts'][name] != sha)
+        # Equivalent files participate in the same acceptance check, including chains of pairs.
+        pairs = [{'artifacts/' + name for name in pair} for pair in spec.get('equivalent', ())]
+        while True:
+            before = len(selected)
+            for pair in pairs:
+                if selected & pair:
+                    selected.update(pair)
+            if len(selected) == before:
+                return selected
+
+    def review_input(self, since_binding=None, include=()):
         with self.lock():
             binding, snapshots, spec = self.inspect()
+            selected = None
+            if since_binding is not None:
+                selected = self._review_delta(binding, since_binding, include, spec)
+            elif include:
+                raise ValueError('use --include with --since-binding for a repeat review')
             groups = {}
             external = []
             for name, data in snapshots.items():
-                if name == 'preparation.json':
+                if name == 'preparation.json' or (selected is not None and name not in selected):
                     continue
                 if b'\x00' in data:
                     external.append(name)
@@ -403,9 +489,12 @@ class Batch:
                 head, newline, body = text.partition('\n')
                 groups.setdefault(body, {})[name] = head + newline
             path = self._save_binding(binding)
-            return {'ok': True, 'binding_id': path.stem, 'checks': spec['required_checks'],
-                    'documents': [{'heads': heads, 'body': body} for body, heads in groups.items()],
-                    'read_separately': external}
+            result = {'ok': True, 'binding_id': path.stem, 'checks': spec['required_checks'],
+                      'documents': [{'heads': heads, 'body': body} for body, heads in groups.items()],
+                      'read_separately': external}
+            if selected is not None:
+                result.update(since_binding=since_binding, unchanged_omitted=len(snapshots) - 1 - len(selected))
+            return result
 
     def approve(self, binding_id, reviewer, passed, report, approval):
         with self.lock():
@@ -759,6 +848,9 @@ def main(argv=None):
             p.add_argument('--receipt', action='store_true', help='Write the delivery ledger from the verified seal')
         if name == 'check':
             p.add_argument('--save-binding', action='store_true', help='Return a path to the immutable version binding')
+        if name == 'review-input':
+            p.add_argument('--since-binding', help='Previous version already read by this reviewer')
+            p.add_argument('--include', action='append', default=[], help='Also return this related sources/ or artifacts/ document')
         if name == 'approve':
             for flag in ('binding-id', 'reviewer', 'report', 'approval'):
                 p.add_argument('--' + flag, required=True)
@@ -771,6 +863,7 @@ def main(argv=None):
             p.add_argument('--agent-id', help='Actual native agent ID for a dispatched record')
             p.add_argument('--evidence', help='Run-relative file for a settled or cleared record')
             p.add_argument('--binding-id', help='Current review binding for a review dispatch intent')
+            p.add_argument('--revision-request', help='Run-relative review feedback under approvals/ for a settled author')
         if name == 'status':
             p.add_argument('--brief', action='store_true', required=True, help='Read the compact resume summary')
     p = sub.add_parser('context-route')
@@ -799,7 +892,7 @@ def main(argv=None):
             elif args.command == 'check':
                 result = batch.check(args.save_binding)
             elif args.command == 'review-input':
-                result = batch.review_input()
+                result = batch.review_input(args.since_binding, args.include)
             elif args.command == 'approve':
                 result = batch.approve(args.binding_id, args.reviewer, args.passed, args.report, args.approval)
             elif args.command == 'seal':
@@ -807,7 +900,7 @@ def main(argv=None):
             elif args.command == 'checkpoint':
                 result = batch.checkpoint(args.task_id, args.attempt, args.parent_id, args.state,
                                           agent_id=args.agent_id, evidence=args.evidence,
-                                          binding_id=args.binding_id)
+                                          binding_id=args.binding_id, revision_request=args.revision_request)
             else:
                 result = batch.status()
         print(json.dumps(result, ensure_ascii=False, sort_keys=args.command != 'review-input'))
