@@ -94,5 +94,56 @@ class StageMetadataTests(unittest.TestCase):
             self.assertNotIn('roleLabel', board.state['members'][1])
 
 
+class ConversationTests(unittest.TestCase):
+    def test_credential_fields_mask_only_recognizable_values(self):
+        source = 'api_key="test value" Password: example! Authorization: Bearer fake-credential'
+        self.assertEqual(board_module.public_text(source),
+                         'api_key=[已遮盖] Password: [已遮盖] Authorization: Bearer [已遮盖]')
+        self.assertEqual(board_module.public_text('basic testing，核对 token 总量 25'), 'basic testing，核对 token 总量 25')
+
+    def test_window_participants_paging_and_visible_content(self):
+        with tempfile.TemporaryDirectory() as temp:
+            board = board_module.Board(temp, 'root', '2026-11-28T00:00:00Z')
+            board.state = {'members': [{'id': i} for i in ('root','worker','other')], 'posts': []}
+            for ident in ('root', 'worker', 'other'):
+                path = '/root' if ident == 'root' else '/root/' + ident
+                board.sessions[ident] = board_module.Session({'id':ident, 'parent':None if ident == 'root' else 'root',
+                    'path':path, 'at':'2026-11-28T00:00:00Z'}, board.since)
+            def consume(ident, payload, at='2026-11-28T01:00:00Z'):
+                session = board.sessions[ident]
+                session.offset += 1
+                session.consume({'timestamp':at,'type':'response_item','payload':payload})
+            def message(text, role='assistant', phase='commentary'):
+                return {'type':'message','role':role,'phase':phase,'content':[{'type':'output_text' if role=='assistant' else 'input_text','text':text}]}
+
+            consume('worker',message('previous'), '2026-11-27T14:00:00Z')
+            consume('worker',message('<environment_context>hidden</environment_context>', 'user'))
+            consume('worker',message('system content', 'developer'))
+            consume('worker',message('hidden thought', phase='analysis'))
+            consume('worker',{'type':'reasoning','summary':['private']})
+            consume('other',message('unrelated'))
+            consume('worker',message('visible request Authorization: Bearer harmless-example', 'user'))
+            full = '长' * 5300
+            consume('worker',message(full,phase='final_answer'))
+            for name, target, text in [('collaboration.send_message','worker','incoming'),
+                                       ('followup_task','/root/worker','gAAAAAopaque')]:
+                consume('root',{'type':'function_call','name':name,'arguments':json.dumps({'target':target,'message':text})})
+            # Large tool activity windows must leave the member's conversation available.
+            for _ in range(510):
+                consume('worker',{'type':'function_call','name':'exec','arguments':'{}'})
+            first = board.conversation_page('worker',limit=2)
+            rest = board.conversation_page('worker',before=first['next'])
+            rows = first['messages'] + rest['messages']
+            self.assertEqual({r['text'] for r in rows}, {'visible request Authorization: Bearer [已遮盖]',full,'incoming',''})
+            self.assertEqual(len(rows),4)
+            self.assertIsNone(rest['next'])
+            self.assertTrue(next(r for r in rows if r.get('encrypted'))['to'] == ['worker'])
+            self.assertEqual(next(r for r in rows if r.get('speaker') == 'user')['from'], 'human')
+            with self.assertRaises(KeyError):
+                board.conversation_page('../other')
+            consume('root',{'type':'function_call','name':'collaboration.wait_agent','arguments':'{}'})
+            self.assertEqual(board.sessions['root'].member['status'], 'waiting')
+
+
 if __name__ == '__main__':
     unittest.main()

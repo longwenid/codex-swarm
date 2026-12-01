@@ -26,6 +26,7 @@ MAX_TEXT = 5000
 
 def build(args):
     row = {'ts': datetime.now(timezone.utc).isoformat(), 'type': args.command, 'id': args.id}
+    row.update(event_scope(args))
     if args.command == 'member':
         for key in ('parent', 'name', 'nickname', 'role', 'model', 'effort', 'brief'):
             value = getattr(args, key)
@@ -63,6 +64,10 @@ def append(path, row):
     return path
 
 
+def event_scope(args):
+    return {key: value for key, value in (('rootId', args.root_id), ('runId', args.run_id)) if value}
+
+
 def wrap_command(args, target_file):
     """Run a command, reporting its lifecycle; the command's exit code is returned unchanged."""
     cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
@@ -72,7 +77,7 @@ def wrap_command(args, target_file):
     label = args.task or ' '.join(cmd)[:120]
 
     def report(**fields):
-        row = {'ts': datetime.now(timezone.utc).isoformat(), 'id': args.id, **fields}
+        row = {'ts': datetime.now(timezone.utc).isoformat(), 'id': args.id, **event_scope(args), **fields}
         try:
             append(target_file, row)
         except OSError as error:
@@ -95,6 +100,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--workspace', default=str(Path.cwd()))
     parser.add_argument('--file', help='events file (default <workspace>/work/swarm/events.jsonl)')
+    parser.add_argument('--root-id', help='root member ID that owns every event from this invocation')
+    parser.add_argument('--run-id', help='run identifier shared by every event in one execution of the root')
     sub = parser.add_subparsers(dest='command', required=True)
     member = sub.add_parser('member')
     member.add_argument('--id', required=True)

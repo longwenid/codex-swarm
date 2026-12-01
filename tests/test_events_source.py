@@ -134,5 +134,93 @@ class WrapAndSourceTests(unittest.TestCase):
             self.assertEqual(by_id['b']['usageSource'], 'estimate')
 
 
+class ScopedEventTests(unittest.TestCase):
+    before = '2026-01-01T00:00:00Z'
+    after = '2026-01-01T01:00:00Z'
+    later = '2026-01-01T02:00:00Z'
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.file = Path(temp.name) / 'events.jsonl'
+
+    def append(self, at, kind, ident, **fields):
+        events_module.append(self.file, {'type': kind, 'id': ident, 'ts': at, **fields})
+
+    def state(self, board):
+        board.refresh()
+        return board.state
+
+    def test_old_tree_and_window_baseline_do_not_reappear_after_late_parent(self):
+        self.append(self.before, 'member', 'old')
+        self.append(self.before, 'member', 'old-worker', parent='old')
+        self.append(self.before, 'usage', 'old-worker', input=9000, source='provider')
+        self.append(self.before, 'message', 'old-worker', text='foreign content')
+        self.append(self.before, 'member', 'inner', parent='lead')
+        self.append(self.before, 'usage', 'inner', input=900, cached=600, output=100, turns=10, source='provider')
+        self.append(self.before, 'message', 'inner', text='old content')
+        self.append(self.after, 'usage', 'inner', input=1000, cached=620, output=105, turns=12, source='provider')
+        self.append(self.after, 'message', 'inner', text='current content')
+        self.append(self.after, 'status', 'unowned', status='working')
+        board = board_module.EventBoard(self.file, 'new', self.after)
+        self.assertEqual({m['id'] for m in self.state(board)['members']}, {'new'})
+        self.append(self.after, 'member', 'lead', parent='new')
+        state = self.state(board)
+        by_id = {m['id']: m for m in state['members']}
+        self.assertEqual(set(by_id), {'new', 'lead', 'inner'})
+        self.assertEqual(by_id['inner']['path'], '/root/lead/inner')
+        self.assertEqual([state['totals'][key] for key in ('inputTokens', 'cachedInputTokens', 'outputTokens', 'turns')],
+                         [100, 20, 5, 2])
+        self.assertEqual([p['text'] for p in state['posts']], ['current content'])
+        self.assertTrue(any('归属' in warning for warning in state['warnings']))
+
+    def test_explicit_runs_and_untagged_prefix_are_independent(self):
+        self.append(self.before, 'member', 'x', parent='root')
+        self.append(self.before, 'usage', 'x', input=9000)
+        for at, run, amount in ((self.before, 'one', 700), (self.after, 'two', 100)):
+            scope = {'rootId': 'root', 'runId': run}
+            self.append(at, 'member', 'x', parent='root', **scope)
+            self.append(at, 'usage', 'x', input=amount, source='provider', **scope)
+        for run, expected in (('one', 700), ('two', 100), (None, 100), ('missing', 0)):
+            with self.subTest(run=run):
+                board = board_module.EventBoard(self.file, 'root', event_run=run)
+                self.assertEqual(self.state(board)['totals']['inputTokens'], expected)
+        scoped = board_module.EventBoard(self.file, 'root', self.before)
+        self.assertEqual(self.state(scoped)['totals']['inputTokens'], 700)
+
+    def test_counter_reset_out_of_order_and_absent_baseline(self):
+        self.append(self.before, 'member', 'x', parent='root')
+        self.append(self.before, 'usage', 'x', input=100, source='provider')
+        self.append(self.later, 'usage', 'x', input=5, output=80, source='provider')
+        self.append(self.after, 'usage', 'x', input=130, output=70, source='provider')
+        board = board_module.EventBoard(self.file, 'root', self.after)
+        state = self.state(board)
+        self.assertEqual((state['totals']['inputTokens'], state['totals']['outputTokens']), (35, 10))
+        self.assertTrue(state['totals']['usageEstimated'])
+        self.append(self.before, 'usage', 'x', output=50, source='provider')
+        self.assertEqual(self.state(board)['totals']['outputTokens'], 30)
+
+    def test_run_scope_applies_to_wrapped_events(self):
+        import sys
+        emit(self.file, '--root-id', 'root', '--run-id', 'current', 'wrap', '--id', 'worker', '--', sys.executable, '-c', 'pass')
+        rows = [json.loads(line) for line in self.file.read_text().splitlines()]
+        self.assertEqual({(r['rootId'], r['runId']) for r in rows}, {('root', 'current')})
+
+    def test_zcode_bounds_include_only_selected_run_and_defer_on_overlap(self):
+        from unittest.mock import Mock
+        host = Mock(session_id='native')
+        host.read.return_value = [('native', None, '', 1, 50, 0, 0)]
+        self.append(self.before, 'member', 'root', rootId='root', runId='one')
+        self.append(self.after, 'member', 'root', rootId='root', runId='two')
+        self.append(self.before, 'usage', 'root', input=3, source='provider', rootId='root', runId='one')
+        board = board_module.EventBoard(self.file, 'root', event_run='one', zcode_usage=host)
+        self.assertEqual(self.state(board)['totals']['inputTokens'], 50)
+        host.read.assert_called_once_with(int(board_module.timestamp(self.before) * 1000),
+                                          int(board_module.timestamp(self.after) * 1000))
+        self.append(self.later, 'message', 'root', text='still active', rootId='root', runId='one')
+        self.assertEqual(self.state(board)['totals']['inputTokens'], 3)
+        self.assertEqual(host.read.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

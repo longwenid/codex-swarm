@@ -60,6 +60,8 @@ def report_name(task, key):
 
 def owner_path(owner):
     name = owner.strip()
+    if name == 'root':
+        return '/root'
     rooted = name if name.startswith('/') else '/root/' + name
     return '/' + '/'.join(part for part in rooted.split('/') if part and part != '.')
 
@@ -417,13 +419,14 @@ def scope_summary(plan, plan_path=DEFAULT_PLAN):
 
 def verify(plan, state, plan_path=DEFAULT_PLAN, solo=False):
     """Compare the plan with real members from /api/state; read-only."""
-    members = [m for m in state.get('members', []) if not m.get('isRoot')]
+    members = state.get('members', [])
 
-    problems, notes, matched, assigned = [], [], set(), {}
+    problems, notes, member_tasks, assigned = [], [], {}, {}
     for task in plan['tasks']:
         owner = task['owner'].strip()
         path = owner_path(owner)
-        candidates = [m for m in members if m['id'] == owner or (m.get('path') and owner_path(m['path']) == path)]
+        candidates = [m for m in members if m['id'] == owner or (m.get('path') and owner_path(m['path']) == path)
+                      or (m.get('isRoot') and path == '/root')]
         if not candidates:
             notes.append(f"task {task['id']}: owner {task['owner']} has no real member yet (not dispatched)")
             continue
@@ -431,20 +434,33 @@ def verify(plan, state, plan_path=DEFAULT_PLAN, solo=False):
             problems.append(f"task {task['id']}: multiple real members match owner {owner} by ID or path")
             continue
         member = candidates[0]
-        matched.add(member['id'])
+        member_tasks.setdefault(member['id'], []).append(task)
         assigned[task['id']] = member['id']
-        if member.get('employment') == 'dismissed':
-            problems.append(f"task {task['id']}: owner {task['owner']} is dismissed")
-        if member.get('stageId') != task['stage']:
-            problems.append(f"task {task['id']}: member is in stage {member.get('stageId')!r}, plan says {task['stage']!r}")
     tasks = {task['id']: task for task in plan['tasks']}
     for reviewer, contributor in review_contributors(tasks, ancestors(tasks)):
         actual = assigned.get(reviewer)
         if actual is not None and actual == assigned.get(contributor):
             (notes if solo else problems).append(f'task {reviewer}: reviewer {actual} is not independent of {contributor}')
     for member in members:
-        if member['id'] not in matched and member.get('employment') != 'dismissed':
-            problems.append(f"member {member.get('name') or member['id']} is not in the plan")
+        jobs = member_tasks.get(member['id'], [])
+        label = member.get('name') or member['id']
+        if not jobs:
+            if not member.get('isRoot') and member.get('employment') != 'dismissed':
+                problems.append(f"member {label} is not in the plan")
+            continue
+        if member.get('employment') == 'dismissed':
+            problems.append(f"member {label} is dismissed")
+        active_task = member.get('taskId')
+        if active_task:
+            jobs = [task for task in jobs if task['id'] == active_task]
+            if not jobs:
+                problems.append(f"member {label}: current task {active_task!r} belongs to no assigned task")
+                continue
+        stages = sorted({task['stage'] for task in jobs})
+        if member.get('isRoot') and not member.get('stageId'):
+            continue  # The coordinator has a permanent control room outside the workflow stages.
+        if member.get('stageId') not in stages:
+            problems.append(f"member {label} is in stage {member.get('stageId')!r}; assigned stages: {', '.join(stages)}")
     return problems, notes + scope_summary(plan, plan_path)
 
 

@@ -348,6 +348,67 @@ class DispatchCliTests(unittest.TestCase):
         result = self.cli('verify', '--state', 'state.json', code=1)
         self.assertIn('multiple real members match owner native-a', ' '.join(result['problems']))
 
+    def test_member_reused_across_stages_is_checked_against_its_current_assignment(self):
+        self.plan['tasks'][0]['owner'] = 'host-id'
+        self.plan['tasks'][1]['owner'] = '/root/lead/api'
+        member = {'id': 'host-id', 'path': '/root/lead/api'}
+        state = self.root / 'live.json'
+
+        def check(stage, code=0, **fields):
+            state.write_text(json.dumps({'members': [dict(member, stageId=stage, **fields)]}), encoding='utf-8')
+            return self.cli('verify', '--state', 'live.json', code=code)
+
+        self.assertTrue(check('design')['ok'])
+        self.assertTrue(check('build')['ok'])
+        self.assertEqual(len(check('verify', code=1)['problems']), 1)
+        self.assertIn('stage', check('build', code=1, taskId='d')['problems'][0])
+        self.assertTrue(check('build', taskId='a')['ok'])
+
+    def test_live_member_annotation_reaches_verify_and_can_be_removed_on_handoff(self):
+        import threading
+        from urllib.request import urlopen
+        import swarm_board
+
+        self.plan['tasks'][0]['owner'] = '/root/alice'
+        events = self.root / 'local-events.jsonl'
+        events.write_text('{"type":"member","id":"alice","parent":"native-root"}\n', encoding='utf-8')
+        board = swarm_board.EventBoard(events, 'native-root', workspace=self.root)
+        board.refresh()
+        config = self.cli('members', '--thread-id', 'native-root')['membersFile']
+        author = config['members']['/root/alice']
+        self.assertNotIn('taskId', author)
+        server = swarm_board.DashboardServer(('127.0.0.1', 0), board)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f'http://127.0.0.1:{server.server_address[1]}'
+        try:
+            for current, expected_code in ((None, 0), ('d', 1), ('a', 0), (None, 0)):
+                author['stageId'] = 'build'
+                author.pop('taskId', None)
+                if current:
+                    author['taskId'] = current
+                board.bus.dashboard_members_file.write_text(json.dumps(config), encoding='utf-8')
+                board.refresh()
+                for query in ('/api/state', '/api/state?brief=1'):
+                    with urlopen(base + query, timeout=3) as response:
+                        members = json.load(response)['members']
+                    self.assertEqual(next(m for m in members if m['id'] == 'alice').get('taskId'), current)
+                self.cli('verify', '--state', base, code=expected_code)
+            # The root is present in this live snapshot but has no stage in its control room.
+            self.plan['tasks'][0]['owner'] = '/root'
+            result = self.cli('verify', '--state', base)
+            self.assertFalse(any('owner /root has no real member' in note for note in result['notes']))
+            self.plan['tasks'][0]['owner'] = 'root'
+            result = self.cli('verify', '--state', base)
+            self.assertFalse(any('owner root has no real member' in note for note in result['notes']))
+            self.plan['tasks'][3]['owner'] = 'native-root'  # Native ID for the very same coordinator.
+            result = self.cli('verify', '--state', base, code=1)
+            self.assertTrue(any('not independent' in issue for issue in result['problems']))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
     def test_mixed_write_scopes_and_clean_checkout_inputs(self):
         self.plan['tasks'][2]['writes'] = [str(self.root / 'src/api/routes.py')]
         self.assertIn('parallel', ' '.join(self.cli(code=1)['errors']))

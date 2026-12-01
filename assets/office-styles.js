@@ -1,10 +1,11 @@
 // Styles injected into #officeStage by company.js (labels, bubbles, tooltips).
 export const officeStyles = `
-    #officeStage{position:relative;overflow:hidden;isolation:isolate;touch-action:none;min-height:360px}
+    #officeStage{position:relative;overflow:hidden;isolation:isolate;touch-action:none}
     #officeStage>canvas{display:block;width:100%;height:100%;outline:none;image-rendering:pixelated}
     .office-label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
-    .office-person-label{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:82px;min-width:82px;max-width:82px;height:25px;padding:4px 7px;border:2px solid #3b5566;border-radius:3px;background:#0d1822ee;color:#f0f8f4;font:600 11px/1.2 'Cascadia Mono',ui-monospace,Consolas,system-ui,sans-serif;white-space:nowrap;box-shadow:0 3px 0 #05090d,0 6px 12px #0006;transform:translate(-50%,-100%);transition:background .15s,border-color .15s;pointer-events:auto;cursor:pointer}
-    .office-person-label strong{display:block;overflow:hidden;text-overflow:ellipsis;max-width:83px;font-weight:500}.office-person-label::before{content:"";width:6px;height:6px;border-radius:0;background:#aabed0;flex:none}.office-person-label[data-status="working"]::before{background:#4dffc4;box-shadow:0 0 6px #4dffc4}.office-person-label[data-status="completed"]::before{background:#e4c87c}.office-person-label[data-status="stopped"]::before{background:#8a9b9e}.office-person-label[data-status="error"]::before{background:#f09590}
+    .office-person-label{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:82px;min-width:82px;max-width:82px;height:25px;padding:4px 4px;border:2px solid #3b5566;border-radius:3px;background:#0d1822ee;color:#f0f8f4;font:600 11px/1.2 'Cascadia Mono',ui-monospace,Consolas,system-ui,sans-serif;white-space:nowrap;box-shadow:0 3px 0 #05090d,0 6px 12px #0006;transform:translate(-50%,-100%);transition:background .15s,border-color .15s;pointer-events:auto;cursor:pointer}
+    .office-person-label:active:not(:disabled){transform:translate(-50%,-100%)}
+    .office-person-label strong{display:block;overflow:hidden;text-overflow:ellipsis;max-width:83px;font-weight:500}
     .office-person-label small{display:none}
     .office-task-tooltip{position:fixed;z-index:100;box-sizing:border-box;width:230px;max-width:calc(100vw - 16px);padding:10px 12px;border:2px solid #3f6a75;border-radius:4px;background:#0c1820f5;color:#d8e9e8;font:13px/1.55 system-ui,sans-serif;box-shadow:0 8px 24px #0004;pointer-events:none;transform:translateX(-50%);overflow:hidden}
     .office-task-tooltip[hidden]{display:none}.office-task-tooltip strong{display:block;font-size:13px;margin-bottom:4px;color:#abdfca}.office-task-tooltip p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}

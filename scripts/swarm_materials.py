@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -31,9 +32,12 @@ from swarm_plan import (DEFAULT_PLAN, MATERIALS_DIR, line_count, load, material_
                         run_key, task_filename)  # noqa: E402
 
 HEADING = re.compile(r'^(#{1,6})\s+(.*)$')
-TEXT_SUFFIXES = {'.md', '.txt', '.json', '.py', '.js', '.ts', '.mjs', '.cjs', '.html', '.css', '.yaml', '.yml',
-                 '.csv', '.toml', '.ini', '.cfg', '.xml', '.sql', '.sh'}
-SKIP_DIRS = {'.git', 'node_modules', '__pycache__', '.zcode'}
+TEXT_SUFFIXES = {'.md', '.txt', '.json', '.py', '.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.html', '.css',
+                 '.yaml', '.yml', '.csv', '.toml', '.ini', '.cfg', '.xml', '.sql', '.sh', '.java', '.kt', '.kts',
+                 '.swift', '.m', '.mm', '.go', '.rs', '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx',
+                 '.gradle', '.groovy', '.cmake', '.rb', '.properties', '.proto', '.ets'}
+SKIP_DIRS = {'.git', 'node_modules', '__pycache__', '.zcode', '.gradle', '.build', '.cxx', '.venv', '.next',
+             'build', 'dist', 'out', 'target', 'DerivedData', 'cmake-build-debug', 'cmake-build-release'}
 
 
 def resolve(path, workspace):
@@ -110,58 +114,87 @@ def task_of(plan, task_id):
 
 
 def sources_of(plan, task, given, workspace):
-    """Files to search: --files, else the plan's sourceRoots (the declared source area, listed or not), else the task's reads."""
-    chosen = given or [str(r) for r in (plan.get('sourceRoots') or [])] or [str(r) for r in (task.get('reads') or [])]
+    """Explicit search arguments take precedence; otherwise include both source roots and task inputs."""
+    chosen = given or [*(plan.get('sourceRoots') or []), *(task.get('reads') or [])]
     if not chosen:
         raise ValueError('no sources: pass --files, or declare reads / sourceRoots in plan.json')
-    paths = set()
-    generated = (Path(workspace) / MATERIALS_DIR).resolve()
+    paths, unsupported, ignored_dirs = set(), set(), set()
+    generated = {(Path(workspace) / name).resolve() for name in (MATERIALS_DIR, 'work/swarm/reports')}
     for entry in chosen:
         parsed = parse_read(entry)
         if parsed is None:
             raise ValueError(f'source must be a path or path#L<start>-L<end>: {entry}')
         target = resolve(parsed[0], workspace).resolve()
         if target.is_dir():
-            for candidate in sorted(target.rglob('*')):
-                if (candidate.suffix.lower() in TEXT_SUFFIXES
-                        and not SKIP_DIRS & set(candidate.relative_to(target).parts)
-                        and not candidate.is_relative_to(generated) and candidate.is_file()):
-                    paths.add(candidate.resolve())
+            for base, directories, filenames in os.walk(target):
+                directory = Path(base)
+                for name in directories.copy():
+                    child = directory / name
+                    if name in SKIP_DIRS or child in generated:
+                        directories.remove(name)
+                        ignored_dirs.add(child)
+                for name in filenames:
+                    candidate = directory / name
+                    if candidate.is_file():
+                        accepted = candidate.suffix.lower() in TEXT_SUFFIXES or name in ('Makefile', 'Dockerfile')
+                        (paths if accepted else unsupported).add(candidate.resolve())
         elif target.is_file():
             paths.add(target)
         else:
             raise ValueError(f'source does not exist: {entry}')
-    return sorted(paths)
+    extensions = {}
+    for path in unsupported - paths:
+        suffix = path.suffix.lower() or '(no extension)'
+        extensions[suffix] = extensions.get(suffix, 0) + 1
+    return sorted(paths), {'types': extensions, 'directories': sorted(p.as_posix() for p in ignored_dirs), 'binary': []}
 
 
-def extract(plan, task_id, patterns, files, workspace, plan_path=DEFAULT_PLAN):
+def extract(plan, task_id, patterns, files, workspace, plan_path=DEFAULT_PLAN, expected=None):
     """Index all matching line locations in the selected source files."""
     task = task_of(plan, task_id)
     out_dir = Path(workspace) / MATERIALS_DIR / run_key(plan, plan_path, workspace)
-    paths = sources_of(plan, task, files, workspace)
+    paths, skipped = sources_of(plan, task, files, workspace)
     keywords = {p.strip().lower() for p in patterns if p.strip() and not p.strip().startswith('#')}
     if not keywords:
         raise ValueError('patterns file has no keywords (one per line; # starts a comment)')
 
-    sources = []
+    sources, scanned = [], []
     for path in paths:
-        lines = []
-        with path.open(encoding='utf-8', errors='replace') as handle:
-            for lineno, line in enumerate(handle, 1):
-                lowered = line.lower()
-                if any(keyword in lowered for keyword in keywords):
-                    lines.append(lineno)
+        # Hash and search the same bytes, including CRLF and files rewritten during the scan.
+        with tempfile.TemporaryFile() as snapshot:
+            digest = source_hash(path, snapshot)
+            if expected and path.as_posix() in expected and expected[path.as_posix()] != digest:
+                raise ValueError(f'source changed during materials preparation: {path}; regenerate materials')
+            snapshot.seek(0)
+            lines = []
+            try:
+                with io.TextIOWrapper(snapshot, encoding='utf-8') as handle:
+                    for lineno, line in enumerate(handle, 1):
+                        if '\x00' in line:
+                            raise UnicodeError('binary material')
+                        lowered = line.lower()
+                        if any(keyword in lowered for keyword in keywords):
+                            lines.append(lineno)
+            except UnicodeError:
+                skipped['binary'].append(path.as_posix())
+                continue
+        version = {'path': path.as_posix(), 'sha256': digest}
+        scanned.append(version)
         if lines:
-            sources.append({'path': path.as_posix(), 'lines': lines})
+            sources.append({**version, 'lines': lines})
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(out_dir / f'{task_id}.extract.lock'):
         pattern = re.compile(rf'{re.escape(task_id)}\.extract-(\d+)\.(?:json|md)')
         previous = (int(match[1]) for item in out_dir.iterdir() if (match := pattern.fullmatch(item.name)))
         output = out_dir / f'{task_id}.extract-{max(previous, default=0) + 1}.json'
-        write_index(output, {'task': task_id, 'sources': sources})
+        fingerprint = source_version(scanned)
+        write_index(output, {'task': task_id, 'sources': sources, 'scannedFiles': scanned, 'sourceVersion': fingerprint,
+                             'keywords': sorted(keywords), 'skipped': skipped})
         summary = {'task': task_id, 'hits': sum(len(source['lines']) for source in sources),
-                   'scanned': len(paths), 'sources': len(sources), 'output': output.as_posix()}
+                   'scanned': len(scanned), 'sources': len(sources), 'sourceVersion': fingerprint,
+                   'skipped': {'types': sum(skipped['types'].values()), 'binary': len(skipped['binary']),
+                               'directories': len(skipped['directories'])}, 'output': output.as_posix()}
         with (out_dir / f'{task_id}.scope.log').open('a', encoding='utf-8', newline='\n') as handle:
             handle.write(json.dumps({'at': datetime.now().isoformat(timespec='seconds'), **summary},
                                     ensure_ascii=False) + '\n')
@@ -211,8 +244,13 @@ def source_hash(path, snapshot=None):
     return digest.hexdigest()
 
 
+def source_version(sources):
+    data = json.dumps(sources, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()
+
+
 @contextmanager
-def source_text(path, expected):
+def source_text(path, expected, focused):
     if expected is None:
         with path.open(encoding='utf-8', newline='') as text:
             yield text
@@ -220,7 +258,8 @@ def source_text(path, expected):
     # Return ranges from precisely the bytes checked, even if the original changes during dispatch.
     with tempfile.TemporaryFile() as snapshot:
         if source_hash(path, snapshot) != expected:
-            raise ValueError(f'focused source changed: {path}; review the ranges and regenerate materials')
+            label = 'focused' if focused else 'prepared'
+            raise ValueError(f'{label} source changed: {path}; check the originals and regenerate materials')
         snapshot.seek(0)
         with io.TextIOWrapper(snapshot, encoding='utf-8', newline='') as text:
             yield text
@@ -236,7 +275,7 @@ def write_source(text, source, focused):
             intervals.append([first, last])
     position = text.tell()
     try:
-        with source_text(path, source.get('sha256')) as original:
+        with source_text(path, source.get('sha256'), focused) as original:
             text.write(f'\n{path}\n')
             cursor = 1
             for first, last in intervals or [(1, None)]:
@@ -266,19 +305,21 @@ def read_task(plan, task_id, workspace, full, plan_path, expected_sources=None):
     task = task_of(plan, task_id)
     focused = task.get('readMode') == 'focused' and not full
     sources = source_references(task, workspace, check_bounds=not full)
-    if focused:
+    if not full:
         manifest = Path(workspace) / material_index_name(task_id, run_key(plan, plan_path, workspace))
         if expected_sources or manifest.is_file():
             if not manifest.is_file():
-                raise ValueError('focused materials missing; review ranges and regenerate the dispatch brief')
+                raise ValueError('prepared materials missing; regenerate the dispatch brief')
             index = load(manifest)
-            if not index.get('sourceVersion') or (expected_sources and index['sourceVersion'] != expected_sources):
-                raise ValueError('focused materials changed since dispatch; review the ranges and use the new brief')
-            versions = {s['path']: s['sha256'] for s in index['sources']}
-            for source in sources:
-                if source['path'] not in versions:
-                    raise ValueError(f'focused source path changed since dispatch: {source["path"]}')
-                source['sha256'] = versions[source['path']]
+            if (expected_sources and index.get('sourceVersion') != expected_sources) or (focused and not index.get('sourceVersion')):
+                raise ValueError('materials changed since dispatch; review the sources and use the new brief')
+            # Legacy full-mode manifests contained paths only.
+            if index.get('sourceVersion'):
+                versions = {s['path']: s['sha256'] for s in index['sources']}
+                for source in sources:
+                    if source['path'] not in versions:
+                        raise ValueError(f'source path changed since dispatch: {source["path"]}')
+                    source['sha256'] = versions[source['path']]
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8', newline='') as text:
         for source in sources:
             write_source(text, source, focused)
@@ -293,14 +334,14 @@ def materials(plan, task_id, workspace, plan_path=DEFAULT_PLAN):
     index = {'task': task_id, 'sources': sources}
     if task.get('readMode') == 'focused':
         index['readMode'] = 'focused'
-        for source in sources:
-            source['sha256'] = source_hash(source['path'])
-        selection = json.dumps(sources, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-        index['sourceVersion'] = hashlib.sha256(selection.encode('utf-8')).hexdigest()
-    result = {'task': task_id, 'sources': len(sources)}
+    for source in sources:
+        source['sha256'] = source_hash(source['path'])
+    index['sourceVersion'] = source_version(sources)
+    result = {'task': task_id, 'sources': len(sources), 'sourceVersion': index['sourceVersion']}
     output = Path(workspace) / material_index_name(task_id, run_key(plan, plan_path, workspace))
     if task.get('role', 'executor') != 'reviewer' and task.get('keywords'):
-        result['evidence'] = extract(plan, task_id, task['keywords'], None, workspace, plan_path)
+        expected = {s['path']: s['sha256'] for s in sources}
+        result['evidence'] = extract(plan, task_id, task['keywords'], None, workspace, plan_path, expected)
         index['evidence'] = result['evidence']['output']
     write_index(output, index)
     result['output'] = output.as_posix()
@@ -340,7 +381,7 @@ def main(argv=None):
     ext.add_argument('--task', required=True)
     ext.add_argument('--expect-run', help='require the plan revision named in the dispatch brief')
     ext.add_argument('--patterns-file', required=True, help='one keyword per line; # starts a comment')
-    ext.add_argument('--files', nargs='*', help="sources to search; default is plan sourceRoots, then the task's reads")
+    ext.add_argument('--files', nargs='*', help="sources to search; default is plan sourceRoots plus the task's reads")
     ext.add_argument('--workspace', default='.')
     ext.add_argument('--context', type=int, help=argparse.SUPPRESS)
     ext.add_argument('--max-hits', type=int, help=argparse.SUPPRESS)

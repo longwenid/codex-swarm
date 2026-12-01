@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -88,9 +89,9 @@ class MaterialsTests(unittest.TestCase):
             plan['tasks'][1]['read_budget_chars'] = 1
             result = mat.materials(plan, 'a', root)
             index = json.loads(Path(result['output']).read_text(encoding='utf-8'))
-            self.assertEqual(index, {'task': 'a', 'sources': [
-                {'path': source.resolve().as_posix(), 'focus': [[2, 2], [3, 3]]},
-            ]})
+            self.assertEqual(index['sources'], [{'path': source.resolve().as_posix(), 'focus': [[2, 2], [3, 3]],
+                                                'sha256': hashlib.sha256(content.encode()).hexdigest()}])
+            self.assertEqual(index['sourceVersion'], result['sourceVersion'])
             self.assertEqual(result['sources'], 1)
             self.assertEqual(Path(index['sources'][0]['path']).read_text(encoding='utf-8'), content)
             self.assertEqual(list(Path(result['output']).parent.iterdir()), [Path(result['output'])])
@@ -111,7 +112,8 @@ class MaterialsTests(unittest.TestCase):
             plan['tasks'][2]['reads'] = ['docs/outline.md']
             result = mat.materials(plan, 'r', root)
             index = json.loads(Path(result['output']).read_text(encoding='utf-8'))
-            self.assertEqual(index['sources'], [{'path': source.resolve().as_posix()}])
+            self.assertEqual(index['sources'], [{'path': source.resolve().as_posix(),
+                                                'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}])
             plan['tasks'][1]['reads'] = []
             plan['tasks'][1]['keywords'] = ['beta']
             result = mat.materials(plan, 'a', root)
@@ -133,7 +135,8 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual((fallback['scanned'], fallback['hits']), (1, 2))
             index = json.loads(Path(fallback['output']).read_text(encoding='utf-8'))
             self.assertEqual(index['sources'], [
-                {'path': (root / 'docs/outline.md').resolve().as_posix(), 'lines': [10, 13]},
+                {'path': (root / 'docs/outline.md').resolve().as_posix(), 'lines': [10, 13],
+                 'sha256': hashlib.sha256(OUTLINE.encode()).hexdigest()},
             ])
 
     def test_all_matches_in_large_file_are_indexed_by_each_query(self):
@@ -149,7 +152,7 @@ class ExtractTests(unittest.TestCase):
             self.assertNotEqual(first['output'], second['output'])
             index = json.loads(Path(first['output']).read_text(encoding='utf-8'))
             self.assertEqual(index, json.loads(Path(second['output']).read_text(encoding='utf-8')))
-            self.assertEqual(index['sources'], [{'path': large.resolve().as_posix(),
+            self.assertEqual(index['sources'], [{'path': large.resolve().as_posix(), 'sha256': hashlib.sha256(content.encode()).hexdigest(),
                                                  'lines': list(range(1, 66)) + [67]}])
             self.assertEqual(Path(index['sources'][0]['path']).read_text(encoding='utf-8'), content)
             log_path = Path(first['output']).with_name('a.scope.log')
@@ -319,6 +322,43 @@ class ReadingCliTests(unittest.TestCase):
         self.assertEqual([s['heading'] for s in page['preview']], ['L1999 Route 1999', 'L2000 Route 2000'])
         self.assertEqual(index[0]['sections'][-1]['heading'], 'L2000 Route 2000')
         self.assertIn('0–50', json.loads(self.cli('map', 'routes.md', '--limit', '51', code=2))['error'])
+
+    def test_full_and_focused_bind_search_and_sources_after_same_length_changes(self):
+        named = self.root / 'external.schema'
+        named.write_bytes(b'needle A\r\n')
+        self.task.update(reads=['external.schema#L1'], keywords=['needle'])
+        extensions = ['java', 'kt', 'swift', 'go', 'rs', 'c', 'cpp', 'h']
+        for suffix in extensions:
+            (self.root / f'docs/object.{suffix}').write_text('needle\n', encoding='utf-8')
+        build = self.root / 'docs/build'
+        build.mkdir()
+        (build / 'ignored.kt').write_text('needle', encoding='utf-8')
+        (self.root / 'docs/noexec.py').write_bytes(b'needle\n\x00binary')
+        (self.root / 'docs/unknown.xyz').write_bytes(b'needle')
+        nohit = self.root / 'docs/nohit.go'
+        nohit.write_text('other A', encoding='utf-8')
+        for mode in ('full', 'focused'):
+            with self.subTest(mode=mode):
+                self.task['readMode'] = mode
+                receipt = json.loads(self.cli('materials', 'plan.json', '--task', 'a'))
+                first = receipt['evidence']
+                data = json.loads((self.root / first['output']).read_bytes())
+                expect_names = {'external.schema'} | {f'object.{suffix}' for suffix in extensions}
+                self.assertEqual({Path(s['path']).name for s in data['sources']}, expect_names)
+                self.assertTrue(all(s['sha256'] == hashlib.sha256(Path(s['path']).read_bytes()).hexdigest()
+                                    for s in data['scannedFiles']))
+                self.assertEqual(data['skipped']['types'], {'.xyz': 1})
+                self.assertEqual(first['skipped'], {'directories': 1, 'binary': 1, 'types': 1})
+                v = named.read_bytes()
+                named.write_bytes(v.replace(b'A', b'B') if b'A' in v else v.replace(b'B', b'A'))
+                self.assertIn('source changed', json.loads(self.read(code=2))['error'])
+                second = json.loads(self.cli('materials', 'plan.json', '--task', 'a'))
+                self.assertNotEqual(receipt['sourceVersion'], second['sourceVersion'])
+                self.assertNotEqual(first['sourceVersion'], second['evidence']['sourceVersion'])
+                nohit.write_bytes(nohit.read_bytes()[::-1])
+                third = json.loads(self.cli('materials', 'plan.json', '--task', 'a'))
+                self.assertEqual(second['sourceVersion'], third['sourceVersion'])
+                self.assertNotEqual(second['evidence']['sourceVersion'], third['evidence']['sourceVersion'])
 
     def test_map_last_section_can_be_dispatched_and_read(self):
         self.plan['tasks'][2].update(reviews=['up', 'a'], depends_on=['up', 'a'])

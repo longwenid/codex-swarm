@@ -93,7 +93,7 @@
 
 ## 执行中重排
 
-派发后用 `python <skill-dir>/scripts/swarm_plan.py verify <plan.json> --state http://127.0.0.1:<port>` 对账（自动读取 `/api/state?brief=1`）：按完整成员路径或精确原生会话 ID 核对真实身份、独立性、阶段和雇用状态；匹配到多名成员时报告歧义。尚未派发的责任人只作提示，不算错误。
+派发后用 `python <skill-dir>/scripts/swarm_plan.py verify <plan.json> --state http://127.0.0.1:<port>` 对账（自动读取 `/api/state?brief=1`）：按完整成员路径或精确原生会话 ID 核对真实身份、独立性、阶段和雇用状态；匹配到多名成员时报告歧义。同一成员跨阶段接续时，只核对它当前所在的环节是否属于其分工；可在 `membersFile.members[成员路径或ID].taskId` 显式写当前任务，完整和简版快照都会传给 verify，以进一步核对该项任务的环节；交接时同步更新或移除此字段。模板不预填首个任务。主控可用 `root`、`/root` 或真实宿主 ID 担责，控制室没有业务环节，独立性仍核验。尚未派发的责任人只作提示。
 
 - 新证据改变范围、依赖或责任人时，更新 `plan.json` 并重新过闸门，再改派发。
 - 返修交原责任人，复验交原独立复核者；不为返修另开环节。

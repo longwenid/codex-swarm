@@ -282,6 +282,25 @@ class RuntimeTests(unittest.TestCase):
         other = self.bus.publish('lead', 'independent', ['worker'], [], self.roster, 'same')
         self.assertNotEqual(other['id'], first['id'])
 
+    def test_client_key_conflicts_keep_original_targets_and_snapshot(self):
+        source = self.workspace / 'note.txt'
+        source.write_text('one')
+        def post(text='hello', targets=('worker',), attachments=('note.txt',)):
+            return self.bus.publish('human',text,list(targets),list(attachments),self.roster,'stable')
+        event = post()
+        self.assertEqual(post()['id'],event['id'])
+        for changes in ({'text':'changed'},{'targets':['lead']},{'attachments':[]}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError,'提交键'):
+                post(**changes)
+        remaining = [m for m in self.roster if m['id'] != 'worker']
+        recovered = self.bus.publish('human','hello',['worker'],['note.txt'],remaining,'stable')
+        self.assertEqual(recovered['id'],event['id'])
+        source.write_text('two')
+        with self.assertRaisesRegex(ValueError,'提交键'):
+            post()
+        self.assertEqual(len(self.bus.events()),1)
+        self.assertEqual(self.bus.read_handoff_file(event['id'],0),b'one')
+
     def test_partial_tail_does_not_hide_the_next_committed_event(self):
         before = self.bus.publish('human', 'before', ['worker'], [], self.roster)
         self.bus.pending_wakes()  # An existing pending cursor precedes the torn bytes.
@@ -329,6 +348,122 @@ class RuntimeTests(unittest.TestCase):
         restarted = Bus(self.workspace, 'r')
         self.assertEqual([j['eventId'] for j in restarted.pending_wakes(include_text=False)], ids[8:])
         self.assertEqual([j['eventId'] for j in restarted.pending_wakes(event_ids=[ids[0], ids[-1]])], ids[-1:])
+
+    def bus_cli(self, *args, success=True):
+        command = [sys.executable, str(ROOT / 'scripts/swarm_bus.py'), '--workspace', str(self.workspace),
+                   '--thread-id', 'r', '--roster-file', str(self.bus.root / 'roster.json'), *args]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        if not success:
+            self.assertNotEqual(result.returncode, 0)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_retire_and_replace_absent_targets_through_the_public_cli(self):
+        self.bus.update_roster(self.roster)
+        old = self.bus.publish('human', 'handoff', ['worker'], [], self.roster)
+        manifest = self.bus.root / 'artifacts' / old['id'] / 'manifest.json'
+        original_bytes = manifest.read_bytes()
+        args = ['retire', '--event', old['id'], '--target', 'worker', '--reason', 'new wave']
+        self.bus_cli(*args, '--owner', 'r', '--confirm-no-inflight', success=False)
+        members = self.roster[:2] + [dict(id='next', path='/root/lead/next', parentId='lead'),
+                                      dict(id='unrelated', path='/root/unrelated', parentId='r')]
+        self.bus.update_roster(members)
+        self.bus_cli(*args, '--owner', 'r', success=False)
+        self.bus_cli(*args, '--owner', 'unrelated', '--confirm-no-inflight', success=False)
+        self.bus_cli(*args, '--owner', 'lead', '--confirm-no-inflight', '--replace-with', 'unrelated', success=False)
+        command = [*args, '--owner', '/root/lead', '--confirm-no-inflight', '--replace-with', 'next']
+        closed = self.bus_cli(*command)
+        self.assertEqual(closed['status'], 'replaced')
+        self.assertEqual(self.bus_cli(*command), closed)
+        self.assertEqual(manifest.read_bytes(), original_bytes)
+        self.assertEqual(self.bus_cli('inbox', '--member', 'next')['events'][0]['status'], 'queued')
+        self.assertEqual([j['targetId'] for j in self.bus_cli('backlog')['pending']], ['next'])
+        jobs = self.bridge('bridge', 'reserve', '--jobs', json.dumps([dict(eventId=old['id'], targetId='next')]))
+        self.assertEqual(jobs['pending'][0]['route']['nextHopId'], 'lead')
+        self.bridge('bridge', 'mark', '--reserved', '--event', old['id'], '--target', 'next', '--status', 'accepted')
+        self.bus_cli('ack', '--event', old['id'], '--target', 'next', '--status', 'received')
+        self.assertEqual(self.bus_cli(*command), closed)
+        self.assertEqual(self.bus_cli('backlog')['pending'], [])
+        event = self.bus_cli('inbox', '--member', 'next', '--event', old['id'], '--full')['events'][0]
+        self.assertEqual(event['to'], ['worker'])
+        self.assertEqual(event['delivery']['worker']['status'], 'replaced')
+        self.assertEqual(event['delivery']['next']['assignment']['fromTarget'], 'worker')
+        self.assertEqual(event['delivery']['next']['status'], 'received')
+        self.bus.update_roster(self.roster[:2])
+        self.bus_cli('retire', '--event', old['id'], '--target', 'next', '--owner', 'r',
+                     '--reason', 'already done', '--confirm-no-inflight', success=False)
+
+    def test_close_without_replacement_and_refuse_inflight_target(self):
+        old = self.bus.publish('human', 'close this', ['worker'], [], self.roster)
+        claimed = self.bus.publish('lead', 'claimed', ['worker'], [], self.roster, native_dispatch=True)
+        sent = self.bus.publish('human', 'dispatched', ['worker'], [], self.roster)
+        self.bus.ack(sent['id'], 'worker', 'dispatched')
+        self.bus.update_roster(self.roster[:2])
+        flags = ['--target', 'worker', '--owner', 'r', '--reason', 'retired', '--confirm-no-inflight']
+        self.bus_cli('retire', '--event', claimed['id'], *flags, success=False)
+        self.bus_cli('retire', '--event', sent['id'], *flags, success=False)
+        receipt = self.bus_cli('retire', '--event', old['id'], *flags)
+        self.assertEqual(receipt['status'], 'closed')
+        self.assertEqual(self.bus_cli('retire', '--event', old['id'], *flags), receipt)
+        self.assertEqual(self.bus_cli('backlog')['pending'], [])
+        with self.assertRaises(ValueError):
+            self.bus.ack(old['id'], 'worker', 'queued')
+
+    def test_offline_backlog_and_only_explicit_deferral_rearms_notifications(self):
+        self.bus.update_roster(self.roster)
+        old = self.bus.publish('human', 'needs slot', ['worker'], [], self.roster)
+        flags = ['--event', old['id'], '--target', 'worker']
+        self.assertEqual(len(self.bus_cli('backlog', '--limit', '1')['pending']), 1)
+        self.assertEqual(self.bus.bridge_heartbeat(), {})  # Offline inspection does not start a bridge.
+        self.bus_cli('backlog', '--limit', '21', success=False)
+        jobs = json.dumps([dict(eventId=old['id'], targetId='worker')])
+        self.bridge('bridge', 'reserve', '--jobs', jobs)
+        confirm = [*flags, '--owner', 'lead', '--confirm-no-inflight']
+        self.bus_cli('defer', *confirm, '--reason', 'full', success=False)
+        self.bridge('bridge', 'mark', '--reserved', *flags, '--status', 'accepted')
+        self.assertEqual(self.bus_cli('backlog')['pending'], [])
+        self.bus_cli('resume-deferred', *confirm, success=False)
+        self.bus_cli('defer', *flags, '--owner', 'worker', '--confirm-no-inflight', '--reason', 'full', success=False)
+        self.bus_cli('defer', *confirm, '--reason', 'full')
+        self.assertEqual(self.bus_cli('backlog', '--notice', 'deferred')['pending'][0]['notice'], 'deferred')
+        self.assertEqual(self.bridge('bridge', 'check', '--jobs', jobs)['pending'], [])
+        self.bus_cli('resume-deferred', *confirm)
+        self.bus_cli('resume-deferred', *confirm, success=False)
+        self.assertEqual(len(self.bridge('bridge', 'reserve', '--jobs', jobs)['pending']), 1)
+        self.bridge('bridge', 'mark', '--reserved', *flags, '--status', 'accepted')
+        self.bus_cli('defer', *confirm, '--reason', 'full')
+        self.bus_cli('ack', *flags, '--status', 'received')
+        self.bus_cli('resume-deferred', *confirm, success=False)
+        self.assertEqual(self.bus_cli('backlog')['pending'], [])
+        self.assertEqual(self.bridge('bridge', 'check', '--jobs', jobs)['pending'], [])
+
+    def test_retire_dispatched_member_requires_bound_native_stop_receipt(self):
+        sent = self.bus.publish('human', 'in flight', ['worker'], [], self.roster)
+        dispatched = self.bus.ack(sent['id'], 'worker', 'dispatched')
+        received = self.bus.publish('human', 'finished', ['worker'], [], self.roster)
+        self.bus.ack(received['id'], 'worker', 'received')
+        self.bus.update_roster(self.roster[:2] + [dict(id='new', path='/root/lead/new', parentId='lead')])
+        flags = ['--target', 'worker', '--owner', 'lead', '--confirm-no-inflight', '--reason', 'host stopped old turn',
+                 '--replace-with', 'new']
+        command = ['retire', '--event', sent['id'], *flags]
+        self.bus_cli(*command, success=False)
+        note = self.workspace / 'stop.json'
+        evidence = dict(eventId=sent['id'], targetId='worker', status='stopped', nativeRef='native-event-42')
+        for field, bad in [('eventId', received['id']), ('targetId', 'new'), ('status', 'working'), ('nativeRef', '')]:
+            note.write_text(json.dumps({**evidence, field: bad}))
+            self.bus_cli(*command, '--stopped-receipt', str(note), success=False)
+        note.write_text(json.dumps(evidence))
+        result = self.bus_cli(*command, '--stopped-receipt', str(note))
+        self.assertEqual(result['status'], 'replaced')
+        self.assertEqual(result['previousStatus'], 'dispatched')
+        self.assertEqual(result['dispatchedAt'], dispatched['dispatchedAt'])
+        self.assertEqual(result['resolution']['stoppedReceipt']['nativeRef'], 'native-event-42')
+        self.assertEqual(len(result['resolution']['stoppedReceipt']['sha256']), 64)
+        self.assertEqual(self.bus_cli(*command, '--stopped-receipt', str(note)), result)
+        self.assertEqual([(j['eventId'], j['targetId']) for j in self.bus.pending_wakes()], [(sent['id'], 'new')])
+        note.write_text(json.dumps({**evidence, 'eventId': received['id']}))
+        self.bus_cli('retire', '--event', received['id'], *flags, '--stopped-receipt', str(note), success=False)
 
     def test_scoped_config_survives_legacy_writer_and_restart(self):
         for ident in ['a', 'b']:

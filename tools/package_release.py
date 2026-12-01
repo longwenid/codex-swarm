@@ -18,7 +18,7 @@ RELEASE_FILES = (
     'docs/releases/v1.7.0.md', 'docs/releases/v1.7.1.md', 'docs/releases/v1.7.2.md', 'docs/releases/v1.7.3.md',
     'references/event-protocol.md', 'scripts/swarm_events.py', 'tests/test_events_source.py', 'tests/test_delta_push.py', 'tests/hq-delta.cjs', 'tests/test_zcode_usage.py', 'docs/changelog-archive.md', '.ferryignore',
     'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
-    'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs',
+    'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs', 'tests/hq-scene-interaction.cjs',
     'VERSION', 'RELEASE.json', 'README.md', 'README.en.md', 'README.zh-CN.md', 'CHANGELOG.md',
     'SKILL.md', 'factory.py', '.gitignore', 'tools/package_release.py',
     'agents/openai.yaml', 'assets/board.html', 'assets/company.js',

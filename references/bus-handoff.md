@@ -36,8 +36,10 @@ python3 <skill-dir>/scripts/swarm_bus.py --workspace <project> --thread-id <root
 | `dispatched` | 原生派发工具已成功调用。 |
 | `received` | 目标成员已阅读并确认。 |
 | `error` | 已确认派发或接收失败。 |
+| `closed` | 协调者已结清退场成员的待办，原因保存在决定记录中。 |
+| `replaced` | 协调者已指定新收件人，其进展单独记录。 |
 
-同一发布者重试同一份交接时沿用原 `--client-id`。即使发布进程在日志提交后、写回执前中断，重试也会找回原事件、附件快照和当前投递状态。旧任务首次恢复时会从完整日志补建索引。若上次写入留下未换行的尾部，下次发布会先补齐行界，让后续交接正常进入收件箱和派发队列。
+同一发布者重试同一份交接时沿用原 `--client-id`。更改正文、收件人或附件时使用新键。页面会按草稿自动选键，HTTP 对同键不同提交返回 409。即使发布进程在日志提交后、写回执前中断，重试也会找回原事件、附件快照和当前投递状态。旧任务首次恢复时会从完整日志补建索引。若上次写入留下未换行的尾部，下次发布会先补齐行界，让后续交接正常进入收件箱和派发队列。
 
 ## 原生派发
 
@@ -71,3 +73,22 @@ python3 <skill-dir>/scripts/swarm_bus.py --workspace <project> --thread-id <root
 有效认领期间 `delivery` 保持 `queued`，队列助手暂停向主会话发出重复通知。认领到期后自动恢复兜底，不续租；相同 client-id 重试返回原事件及原截止时间。无法完成直接派发时，发布者可用 `release-native --event <id> --target <recipient-id> --sender <real-parent-path>` 提前释放。释放只允许原发布者且仍是目标的直接父成员，不改变 delivery；已 dispatched/received 的事件不可用释放回退。损坏或未来时间的认领按无效处理。
 
 不通过带 `@` 的“收到/谢谢”自动回复，避免唤醒循环。没有可用并发名额时保留排队或分批，待成员完成后继续处理；不因名额暂满而伪造失败或成功，业务实现、语义整合及业务检查继续由相应责任成员完成。原生完成回报已经返回协调者时，不再重复通知。
+
+### 退场后的结清与替换
+
+收件人已离开当前名册时，主控或该收件人原直属父成员可核实宿主记录，用同一总线命令前缀登记决定。提供稳定成员 ID、决定理由，并确认原目标没有在途派发。
+
+```sh
+retire --event <id> --target <old-id> --owner <root-or-parent> --reason <why> --confirm-no-inflight
+retire --event <id> --target <old-id> --owner <root-or-parent> --reason <why> --confirm-no-inflight --replace-with <new-id>
+```
+
+直接结清记为 `closed`；替换记为 `replaced`，同一事件为新成员增加独立的 `queued` 投递。原始收件名单、附件和已有回执保留。新成员可用自己的 inbox 读取，再用自己的 ID 确认。直属父成员可指定自己当前的直接子成员，主控可按当前成员树路由。已经派发、收到、存在有效认领或通知仍在发送时，命令会要求先核对现状。重复同一决定返回已有记录。
+
+若原目标已派发，只有在宿主确认该任务已中止、成员已退场时，才可额外传 `--stopped-receipt <工作区内的 JSON 文件>`。负责人先核对宿主终止记录，在凭据中写入 `eventId`、原 `targetId`、`status: "stopped"` 和可回查的原生终止事件引用 `nativeRef`。工具核对绑定字段，在决定中记下引用、文件路径和 SHA-256，保留旧派发时间。已接收的交接维持终态。
+
+### 限量对账与延期
+
+当恢复会话、并发名额释放，或无唤醒桥且等待依赖共享板时，可运行 `backlog --limit 8` 查询可处理目标的事件、路由和路径。可加 `--notice deferred` 只查明确延期项。命令只读，单次上限 20 项。
+
+已通知主控、但确认尚未调用原生派发时，用 `defer --event <id> --target <target> --owner <root-or-parent> --reason <why> --confirm-no-inflight` 记录延期。名额释放后用 `resume-deferred --event <id> --target <target> --owner <root-or-parent> --confirm-no-inflight` 恢复通知资格，桥在线时会重新检查。离线时由真实父节点按当前回执处理。已收到或已派发的目标不能再恢复。结果不明确的宿主调用仍按[通知恢复流程](host-bridge.md#重试通知)核实。

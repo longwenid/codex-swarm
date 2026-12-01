@@ -91,6 +91,53 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
 .empty-symbol{border-radius:16px;background:#7cf0c80d;border-color:#7cf0c840;box-shadow:0 0 24px #7cf0c81f}
 .connection[data-state=live] .dot{animation:pulse 2s infinite}
 .room-nav-item{min-width:200px}.room-nav-item strong{max-width:340px;font-size:15px}.room-nav-item small{font-size:12px}
+
+/* Give the office the remaining first-screen space, including on small viewports. */
+.hq-viewport{display:contents}
+.office-mode .main{padding:0 20px 16px}
+.office-mode .hq-viewport{display:flex;flex-direction:column;height:100vh;height:100svh;padding:14px 0 10px}
+.office-mode .brand,.office-mode #viewNote{display:none}
+.office-mode .topline{align-items:center}
+.office-mode .topline h1{font-size:22px}
+.office-mode .connection{padding-top:0}
+.office-mode .tabs{margin:4px 0 0}
+.office-mode .tab{padding-top:7px;padding-bottom:7px}
+.office-mode #officePanel,.office-mode .office-frame{display:flex;flex:1;min-height:0;flex-direction:column}
+.office-mode .office-frame{margin-top:8px}
+.office-mode #officeStage{flex:1;min-height:0;height:auto}
+.office-mode .office-top{padding:6px 10px}
+.office-mode .office-rooms{padding:5px 8px;gap:6px;flex-shrink:0}
+.office-mode .room-nav-item{min-width:0;display:flex;gap:6px;align-items:center;padding:5px 10px}
+.office-mode .room-nav-item small{display:none}
+.office-mode .room-nav-item strong{font-size:13px}
+.office-mode .office-bottom{padding:5px 10px;gap:8px;font-size:12px}
+.office-mode .warnings:not([hidden]){display:block}
+.member-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(460px,100%);height:100%;max-width:100%;max-height:100%;border-radius:0;border:0;border-left:1px solid var(--line);padding:18px 20px;overflow-y:auto;overscroll-behavior:contain}
+.member-drawer[open]{animation:drawer-in .2s ease-out}
+@keyframes drawer-in{from{transform:translateX(100%)}to{transform:translateX(0)}}
+.member-drawer::backdrop{background:#04080a70;backdrop-filter:none}
+.drawer-heading,.conversation-meta{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.drawer-heading h2{font-size:15px;color:var(--muted)}
+#officeDetail{margin:16px 0;overflow-wrap:anywhere}
+#officeDetail h3{font-size:22px}
+#officeDetail p{margin-top:5px;line-height:1.45}
+.drawer-section{border-top:1px solid var(--line);padding-top:14px;font-size:15px}
+.conversation-row{border-bottom:1px solid var(--line);padding:12px 0}
+.conversation-meta,#drawerMore,.drawer-status{color:var(--muted);font-size:13px}
+.conversation-row p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;line-height:1.55}
+.drawer-status,#drawerMore{padding:12px 0}
+@media(max-width:700px){
+ .office-mode .sidebar{display:none}
+ .office-mode .main{padding:0 8px 10px}
+ .office-mode .hq-viewport{padding-top:8px;height:min(100svh,calc(100vw + 240px))}
+ .office-mode .office-top{flex-wrap:nowrap;gap:6px}
+ .office-mode .office-top>div:first-child{width:auto}
+ .office-mode .office-controls{width:auto;flex-shrink:0}
+ .office-mode .office-controls button{flex:none;padding:4px 6px}
+ .office-mode .office-transfer{width:auto;order:0}
+ .office-mode .office-bottom{gap:4px 8px}
+}
+
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -103,7 +150,16 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
     <div class="side-footer"><span class="read-only"><span class="dot"></span> 本地 · 共享协作 · v1.7.3</span><p>状态自动同步，提及按需唤醒。</p><div class="workspace" id="workspace"></div></div>
   </aside>
   <main class="main">
-    <header class="topline"><div><h1 id="title">协作看板</h1><p class="subtitle" id="subtitle">正在连接本地会话记录</p></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
+    <div class="hq-viewport">
+    <header class="topline"><div><h1 id="title">Swarm HQ</h1></div><div class="connection" id="connection" data-state="connecting" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div></header>
+    <nav class="tabs" role="tablist" aria-label="看板视图"><button class="tab" id="tab-office" role="tab" aria-selected="true" aria-controls="officePanel" data-tab="office" aria-label="Swarm HQ">办公室</button><button class="tab" id="tab-board" role="tab" aria-selected="false" aria-controls="boardPanel" data-tab="board">消息板 <span class="pill" id="postCount">—</span></button><button class="tab" id="tab-members" role="tab" aria-selected="false" aria-controls="membersPanel" data-tab="members">成员</button><button class="tab" id="tab-graph" role="tab" aria-selected="false" aria-controls="graphPanel" data-tab="graph">关系图</button></nav>
+<section class="panel" id="officePanel" role="tabpanel" aria-labelledby="tab-office">
+<div class="office-frame"><div class="office-top"><div><small id="officeSummary">等待工作环节</small></div><div class="office-controls" aria-label="公司视角控制"><button id="officeZoomOut" aria-label="缩小公司视图">−</button><button id="officeZoomIn" aria-label="放大公司视图">+</button><button id="officeReset">重置视角</button><button id="officePause" aria-pressed="false">暂停动画</button></div></div>
+<div class="office-stage" id="officeStage" aria-label="可上下左右拖动平移、缩放的办公室"><p class="office-hint" id="officeHint" role="status">正在准备像素办公室…</p></div>
+<nav class="office-rooms" id="officeRooms" aria-label="定位主控和环节房间"><span class="room-nav-empty">正在读取工作环节…</span></nav>
+<div class="office-bottom"><span id="officeEmployment" role="status"></span><span class="office-transfer" id="officeTransfer" role="status"></span><label class="office-links"><input type="checkbox" id="officeLinks">显示协作关系</label></div></div>
+</section>
+    </div>
     <section class="metrics" aria-label="真实会话用量">
       <div class="metric"><div class="metric-label">在职成员</div><div class="metric-value" id="metricMembers">—</div><div class="metric-note" id="memberNote">等待会话数据</div></div>
       <div class="metric"><div class="metric-label">正在工作</div><div class="metric-value working" id="metricActive">—</div><div class="metric-note" id="activeNote">等待会话数据</div></div>
@@ -111,15 +167,7 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
       <div class="metric"><div class="metric-label"><span id="tokenLabel">Token 总量</span><button class="metric-switch" id="tokenSwitch" title="切换 Token 总量与缓存占比">切换</button></div><div class="metric-value" id="metricTokens">—</div><div class="metric-note" id="tokenNote">输入与输出，不代表费用</div></div>
     </section>
     <div class="warnings" id="warnings" hidden></div>
-    <nav class="tabs" role="tablist" aria-label="看板视图"><button class="tab" id="tab-office" role="tab" aria-selected="true" aria-controls="officePanel" data-tab="office">Swarm HQ</button><button class="tab" id="tab-board" role="tab" aria-selected="false" aria-controls="boardPanel" data-tab="board">消息板 <span class="pill" id="postCount">—</span></button><button class="tab" id="tab-members" role="tab" aria-selected="false" aria-controls="membersPanel" data-tab="members">成员</button><button class="tab" id="tab-graph" role="tab" aria-selected="false" aria-controls="graphPanel" data-tab="graph">关系图</button></nav>
     <div class="toolbar"><label class="search"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="搜索消息与成员…" aria-label="搜索消息与成员"></label><select id="memberFilter" aria-label="按成员筛选"><option value="">全部成员</option></select><select id="kindFilter" aria-label="按消息类型筛选"><option value="">全部类型</option><option value="submission">共享交接</option><option value="assignment">任务分配</option><option value="message">成员消息</option><option value="tool">工具活动</option><option value="result">执行结果</option><option value="status">状态变化</option></select><button class="follow" id="follow" aria-pressed="true">↓ 自动跟随</button></div>
-<section class="panel" id="officePanel" role="tabpanel" aria-labelledby="tab-office">
-<div class="office-frame"><div class="office-top"><div><span class="eyebrow">WORKFLOW SPACE</span><strong>Swarm HQ</strong><small id="officeSummary">等待工作环节</small></div><div class="office-controls" aria-label="公司视角控制"><button id="officeZoomOut" aria-label="缩小公司视图">−</button><button id="officeZoomIn" aria-label="放大公司视图">+</button><button id="officeReset">重置视角</button><button id="officePause" aria-pressed="false">暂停动画</button></div></div>
-<nav class="office-rooms" id="officeRooms" aria-label="定位主控和环节房间"><span class="room-nav-empty">正在读取工作环节…</span></nav>
-<div class="office-team-strip"><span>团队动态 <small>招聘入职 · 解雇离场</small></span><span id="officeEmployment" role="status">等待团队变化</span></div>
-<div class="office-stage" id="officeStage" aria-label="可旋转缩放的 Three.js 像素办公室"><p class="office-hint" id="officeHint" role="status">正在准备像素办公室…</p></div>
-<div class="office-bottom"><div class="office-legend"><span><i class="dot working"></i>工作中</span><span><i class="dot waiting"></i>工位等候</span><span><i class="dot completed"></i>已完成</span></div><span class="office-transfer" id="officeTransfer" role="status">文件直接送达收件人工位</span><label class="office-links"><input type="checkbox" id="officeLinks">显示协作关系</label></div></div>
-<aside class="office-detail" id="officeDetail"><p class="office-detail-empty">点击一个像素成员，查看它的任务、模型与真实用量。</p></aside></section>
     <section class="panel" id="boardPanel" role="tabpanel" aria-labelledby="tab-board" hidden><div class="feed" id="feed" tabindex="0" aria-label="会话消息"></div>
 <form id="sharedComposer" class="shared-composer" hidden><div class="shared-line"><strong>共享消息板</strong><span id="bridgeStatus" role="status">唤醒桥离线</span></div><label class="sr-shared" for="sharedText">消息与交接内容</label><textarea id="sharedText" rows="3" maxlength="8000" placeholder="写下消息，或 @成员。每条消息会保存为真实交接文件。"></textarea><div class="shared-line"><select id="sharedTarget" aria-label="提及并唤醒成员"><option value="">只发布，不提及</option><option value="@all">@全部成员</option></select><button id="sharedSubmit" type="submit">提交到共享板</button></div><p id="sharedResult" role="status">提及仅在唤醒桥在线时自动派发；离线消息会保留。</p></form></section>
     <section class="panel" id="membersPanel" role="tabpanel" aria-labelledby="tab-members" hidden><div class="cards" id="cards"></div></section>
@@ -129,6 +177,13 @@ dialog::backdrop{background:#04080acc;backdrop-filter:blur(8px)}
     <footer class="feed-note"><span id="viewNote">数据来自本地会话记录</span><span id="updated">尚未收到数据</span></footer>
   </main>
 </div>
+<dialog id="memberDrawer" class="member-drawer" aria-labelledby="drawerTitle">
+  <header class="drawer-heading"><h2 id="drawerTitle">成员会话</h2><button type="button" id="drawerClose" class="dialog-close" aria-label="关闭成员会话">×</button></header>
+  <div id="officeDetail"></div>
+  <h3 class="drawer-section">本轮会话</h3>
+  <div id="memberMessages" aria-label="成员会话记录"></div>
+  <button type="button" id="drawerMore" hidden>加载更早的消息</button>
+</dialog>
 <dialog id="messageDialog"><div class="dialog-top"><h2 id="dialogTitle">消息详情</h2><button class="dialog-close" id="dialogClose" aria-label="关闭详情">×</button></div><div class="dialog-meta" id="dialogMeta"></div><pre class="dialog-body" id="dialogBody"></pre><div id="dialogFiles"></div></dialog>
 <script>
 'use strict';
@@ -170,7 +225,11 @@ function memberOptions(members) {
 function statusDot(status) { return el('span','dot ' + (Object.hasOwn(statuses,status) ? status : '')); }
 function empty(title, description) { const box = el('div','empty'); box.append(el('span','empty-symbol','◇'),el('h2','',title),el('p','',description)); return box; }
 function setConnection(mode, message) { $('connection').dataset.state = mode; $('connectionText').textContent = message; }
-function targets(post) { return Array.isArray(post.to) ? post.to.filter(Boolean) : post.to ? [post.to] : []; }
+function targets(post) {
+  const original = Array.isArray(post.to) ? post.to : post.to ? [post.to] : [];
+  if (post.kind !== 'submission') return original.filter(Boolean);
+  return [...new Set([...original,...Object.keys(post.delivery || {})])];
+}
 function postBody(post) { return post.encrypted ? '此跨成员消息正文已加密；当前记录仅提供事件与参与成员信息。' : safe(post.text) || '此事件没有可读取的正文。'; }
 function matchesMember(post) { return !filterMember || post.from === filterMember || targets(post).includes(filterMember); }
 function visiblePosts() { return posts.filter(p => matchesMember(p) && (!filterKind || p.kind === filterKind) && (!query || [postBody(p),searchableMember(p.from),...targets(p).map(searchableMember)].join(' ').toLowerCase().includes(query))); }
@@ -182,7 +241,6 @@ function applyState(data) {
   if (filterMember && !memberMap.has(filterMember)) filterMember = '';
   if (replayIndex !== null) replayIndex = Math.min(replayIndex,posts.length);
   $('title').textContent = 'Swarm HQ'; document.title = 'Swarm HQ · 环节工作空间';
-  $('subtitle').textContent = data.members.filter(employed).length + ' 位在职成员 · 招聘入职，工位协作，解雇离场';
   $('workspace').textContent = data.workspace || '工作区未记录';
   $('warnings').hidden = !data.warnings?.length; $('warnings').textContent = Array.isArray(data.warnings) ? data.warnings.map(safe).join('\n') : '';
   $('updated').textContent = '记录更新于 ' + stamp(data.updatedAt,true);
@@ -219,7 +277,7 @@ function renderSidebar() {
     const button = el('button','member-button' + (filterMember === m.id ? ' selected' : '')); button.setAttribute('aria-pressed',String(filterMember === m.id));
     const copy = el('span','copy'); copy.append(el('strong','',memberName(m.id)),el('small','',(roles[m.role] || m.role || '成员') + ' · ' + (statuses[m.status] || '状态未知')));
     button.append(memberAvatar(m),copy,statusDot(m.status)); button.title = safe(m.currentTask || m.brief || memberName(m.id));
-    button.addEventListener('click',() => { filterMember = filterMember === m.id ? '' : m.id; selectedNode = m.id; $('memberFilter').value = filterMember; renderSidebar(); renderCurrent(); window.dispatchEvent(new CustomEvent('swarm-focus',{detail:{id:m.id}})); }); nav.append(button);
+    button.addEventListener('click',() => { if (tab === 'office') { openMember(m.id); return; } filterMember = filterMember === m.id ? '' : m.id; selectedNode = m.id; $('memberFilter').value = filterMember; renderSidebar(); renderCurrent(); window.dispatchEvent(new CustomEvent('swarm-focus',{detail:{id:m.id}})); }); nav.append(button);
   });
 }
 function renderCurrent(arrived = false) {
@@ -310,14 +368,89 @@ function renderGraphDetail() {
   detail.append(el('h3','',memberName(m.id)),el('p','meta',(roles[m.role] || m.role || '成员') + ' · ' + (statuses[m.status] || '状态未知')),el('p','detail-label','模型'),el('p','',m.model || '未记录'),el('p','detail-label','当前任务'),el('p','',m.currentTask || m.brief || '暂无任务记录'),el('p','detail-label','最近活动'),el('p','',stamp(m.lastActiveAt,true)));
 }
 
+const drawer = $('memberDrawer');
+let drawerMember = '', drawerCursor = null, drawerRequest = 0, drawerMarker = '';
+let drawerRows = new Map();
 function renderOfficeDetail() {
-  const box=$('officeDetail'), m=memberMap.get(selectedNode); box.replaceChildren();
-  if (!m) { box.append(el('p','office-detail-empty','点击一个像素成员，查看它的任务、模型与真实用量。角色的位置与动作对应当前运行状态。')); return; }
-  const person=el('div','office-person'); person.append(el('p','detail-caption',m.isRoot ? '主控 · 第一格' : m.stageTitle || '待分配环节'),el('h3','',memberName(m.id)),el('p','meta',employmentStatus(m)));
-  const task=el('div','detail-task'); task.append(el('p','detail-caption',m.model || '模型未记录'),el('p','',m.currentTask || m.brief || '等待任务记录'));
-  const usage=el('div','office-usage'); const tokens=el('div');tokens.append(el('p','detail-caption','Token'),el('p','',format((m.inputTokens||0)+(m.outputTokens||0)))); const turns=el('div');turns.append(el('p','detail-caption','模型响应'),el('p','',format(m.turns)));usage.append(tokens,turns); box.append(person,task,usage);
+  if (!drawer.open) return;
+  const m = memberMap.get(drawerMember);
+  if (!m) { drawer.close(); return; }
+  const box = $('officeDetail');
+  box.replaceChildren(el('h3','',memberName(m.id)), el('p','meta',[m.stageTitle,employmentStatus(m),m.model].filter(Boolean).join(' · ')),
+    el('p','',m.currentTask || m.brief || ''), el('p','meta',format((m.inputTokens||0)+(m.outputTokens||0))+' token · '+format(m.turns)+' 次模型响应'));
+  // User turns can arrive without a corresponding activity-feed post.
+  const recent = posts.filter(p => ['assignment','message','result','submission'].includes(p.kind) && (p.from === m.id || targets(p).includes(m.id))).at(-1);
+  const marker = [m.conversationRevision,recent?.id,recent?.delivery?.[m.id]?.status].join('/');
+  if (marker !== drawerMarker) { drawerMarker = marker; loadConversation(false); }
 }
-window.addEventListener('swarm-select-member',event =>{ if (event.detail?.id == null) { selectedNode=null; renderOfficeDetail(); } else if (memberMap.has(event.detail.id)) { selectedNode=event.detail.id; renderOfficeDetail(); } });
+function renderConversation() {
+  const list = $('memberMessages');
+  list.replaceChildren();
+  const rows = [...drawerRows.values()];
+  for (const row of rows) {
+    const item = el('article','conversation-row'), head = el('div','conversation-meta');
+    const author = row.speaker === 'user' ? '用户' : memberName(row.from);
+    head.append(el('strong','',author + (targets(row).length ? ' → '+targets(row).map(memberName).join('、') : '')),el('time','',stamp(row.at,true)));
+    item.append(head,el('p','',postBody(row)));
+    if (row.truncated) item.append(el('small','meta','此条仅展示前 32,000 字符'));
+    list.append(item);
+  }
+  if (!rows.length) list.append(el('p','drawer-status','本轮尚无可展示的对话。'));
+  $('drawerMore').hidden = !drawerCursor;
+}
+async function loadConversation(older) {
+  const request = ++drawerRequest;
+  const params = new URLSearchParams({member:drawerMember});
+  if (older && drawerCursor) params.set('before',drawerCursor);
+  $('drawerMore').disabled = true;
+  try {
+    const response = await fetch('/api/conversation?'+params);
+    if (!response.ok) throw new Error();
+    const page = await response.json();
+    if (request !== drawerRequest || !drawer.open) return;
+    if (page.member !== drawerMember || !Array.isArray(page.messages)) throw new Error();
+    // The server preserves sub-millisecond order. Keep that order across page boundaries.
+    if (older) {
+      for (const row of page.messages) drawerRows.set(row.id,row);
+      drawerCursor = page.next;
+    } else {
+      const latest = new Map(page.messages.map(row => [row.id,row]));
+      if (page.messages.some(row => drawerRows.has(row.id))) {
+        for (const [id,row] of drawerRows) if (!latest.has(id)) latest.set(id,row);
+      } else drawerCursor = page.next;
+      drawerRows = latest;
+    }
+    renderConversation();
+  } catch (_) {
+    if (request !== drawerRequest || !drawer.open) return;
+    $('memberMessages').querySelector('.drawer-status')?.remove();
+    $('memberMessages').append(el('p','drawer-status','会话暂时无法读取。'));
+    $('drawerMore').textContent = '重试'; $('drawerMore').hidden = false;
+  } finally {
+    if (request === drawerRequest) $('drawerMore').disabled = false;
+  }
+}
+function openMember(id) {
+  if (!memberMap.has(id)) return;
+  drawerMember = id; drawerCursor = null; drawerMarker = ''; drawerRows = new Map();
+  $('memberMessages').replaceChildren(el('p','drawer-status','正在读取会话…'));
+  $('drawerMore').hidden = true; $('drawerMore').textContent = '加载更早的消息';
+  if (!drawer.open) drawer.showModal();
+  renderOfficeDetail();
+}
+$('drawerMore').addEventListener('click',() => {
+  $('drawerMore').textContent = '加载更早的消息'; loadConversation(Boolean(drawerCursor));
+});
+$('drawerClose').addEventListener('click',() => drawer.close());
+drawer.addEventListener('click',event => {
+  const bounds = drawer.getBoundingClientRect();
+  if (event.target === drawer && (event.clientX < bounds.left || event.clientX > bounds.right)) drawer.close();
+});
+drawer.addEventListener('close',() => { drawerRequest++; drawerMember = ''; drawerRows.clear(); });
+window.addEventListener('swarm-select-member',event => {
+  if (event.detail?.id) openMember(event.detail.id);
+  else if (drawer.open) drawer.close();
+});
 
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click',() => {
   tab = button.dataset.tab; document.body.classList.toggle('office-mode',tab === 'office'); document.querySelectorAll('[data-tab]').forEach(item => item.setAttribute('aria-selected',String(item === button)));
@@ -334,7 +467,7 @@ $('dialogClose').addEventListener('click',() => $('messageDialog').close());
 $('messageDialog').addEventListener('click',e => { if (e.target === $('messageDialog')) { const rect = e.target.getBoundingClientRect(); if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) e.target.close(); } });
 
 function deliveryText(post) {
-  const labels={queued:'待派发',dispatched:'已原生派发',received:'已接收',error:'派发失败'};
+  const labels={queued:'待派发',dispatched:'已原生派发',received:'已接收',error:'派发失败',closed:'已结清',replaced:'已转派'};
   const entries=Object.entries(post.delivery || {});
   return entries.length ? entries.map(([id,value])=>memberName(id)+'：'+(labels[value.status] || '未知')).join(' · ') : '已发布到共享板';
 }
@@ -347,14 +480,30 @@ function renderSharedBoard() {
   const signature=JSON.stringify(options);
   if(signature!==rosterSignature){rosterSignature=signature;const select=$('sharedTarget'),old=select.value;select.replaceChildren();for(const [value,text] of [['','只发布，不提及'],['@all','@全部在职成员'],...options.map(([id,name])=>[id,'@'+name])]){const option=el('option','',text);option.value=value;select.append(option);}if([...select.options].some(o=>o.value===old))select.value=old;}
 }
-let pendingClientId=null;
-$('sharedComposer').addEventListener('submit',async event=>{
- event.preventDefault();const button=$('sharedSubmit'),text=$('sharedText').value;if(!text.trim()){ $('sharedResult').textContent='请填写消息或交接内容。';return; }
- button.disabled=true;pendingClientId ||= crypto.randomUUID();
- try{const target=$('sharedTarget').value;const response=await fetch('/api/board/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Swarm-Request':'1'},body:JSON.stringify({text,mentions:target?[target]:[],attachments:[],clientId:pendingClientId})});const result=await response.json();if(!response.ok)throw new Error(result.error || '提交未完成');$('sharedText').value='';pendingClientId=null;$('sharedResult').textContent=result.event.to.length?'交接文件已保存；提及已进入派发队列，实际进度见消息回执。':'消息与交接文件已保存到共享板。';}
- catch(error){$('sharedResult').textContent='提交失败：'+safe(error.message);}finally{button.disabled=false;}
+let pendingSubmission = null;
+function submissionDraft() {
+  const target = $('sharedTarget').value;
+  return {text:$('sharedText').value, mentions:target ? [target] : [], attachments:[]};
+}
+$('sharedComposer').addEventListener('submit',async event => {
+  event.preventDefault();
+  const draft = submissionDraft(), key = JSON.stringify(draft), button = $('sharedSubmit');
+  if (!draft.text.trim()) { $('sharedResult').textContent = '请填写消息或交接内容。'; return; }
+  if (button.disabled) return;
+  if (pendingSubmission?.key !== key) pendingSubmission = {key,clientId:crypto.randomUUID()};
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/board/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Swarm-Request':'1'},
+      body:JSON.stringify({...draft,clientId:pendingSubmission.clientId})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '提交未完成');
+    if (JSON.stringify(submissionDraft()) === key) $('sharedText').value = '';
+    pendingSubmission = null;
+    $('sharedResult').textContent = result.event.to.length ? '交接文件已保存；提及已进入派发队列，实际进度见消息回执。' : '消息与交接文件已保存到共享板。';
+  } catch (error) {
+    $('sharedResult').textContent = '提交失败：'+safe(error.message);
+  } finally { button.disabled = false; }
 });
-$('sharedText').addEventListener('input',()=>{pendingClientId=null;});
 
 function applyDelta(delta) {
   // Deltas only apply on top of the exact revision they were computed from; otherwise resync from the full snapshot.
@@ -373,7 +522,6 @@ async function fetchState() {
   if (fetching) return; fetching = true;
   const controller = new AbortController(), timeout = setTimeout(() => controller.abort(),8000);
   try { const response = await fetch('/api/state',{cache:'no-store',signal:controller.signal}); if (!response.ok) throw new Error('HTTP ' + response.status); applyState(await response.json()); if (!connected) setConnection('reconnecting','轮询更新 · 等待实时连接'); }
-  catch (error) { if (!connected) { setConnection('error',hadData ? '连接中断 · 正在重试' : '无法读取会话 · 正在重试'); $('subtitle').textContent = '读取失败：' + safe(error.message) + '；每 5 秒重试'; if (!hadData) $('feed').replaceChildren(empty('暂时无法读取会话','请确认本地看板服务仍在运行。页面会自动重试。')); } }
   finally { clearTimeout(timeout); fetching = false; }
 }
 renderCurrent(); fetchState();

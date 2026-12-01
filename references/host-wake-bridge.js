@@ -22,7 +22,7 @@ try{
   if(!checked.owned)break;
   if(!checked.pending.length)continue;
   const jobs=checked.pending.map(x=>({eventId:x.eventId,targetId:x.targetId,route:x.route,submissionPath:x.submissionPath}));
-  const prompt="Swarm 待处理交接（"+jobs.length+" 项）\n"+JSON.stringify(jobs)+"\n先核实交付状态和当前所有权。self 由主控按职责处理。child 由主控直接安排。relay 只将事件和文件路径转给 nextHopId，由其沿直属层级转交，转发本身不记目标 dispatched。由目标的直接负责人决定续用成员或在自然批次另开干净上下文，不把新身份记作旧目标。unresolved 保留 queued 并核实归属。仅实际原生派发到原目标后记 dispatched，目标读取后记 received。并发满则保留排队。";
+  const prompt="Swarm 待处理交接（"+jobs.length+" 项）\n"+JSON.stringify(jobs)+"\n先核实交付状态和当前所有权。self 由主控按职责处理。child 由主控直接安排。relay 只将事件和文件路径转给 nextHopId，由其沿直属层级转交，转发本身不记目标 dispatched。由目标的直接负责人决定续用成员或在自然批次另开干净上下文，不把新身份记作旧目标。unresolved 保留 queued 并核实归属。仅实际原生派发到原目标后记 dispatched，目标读取后记 received。确认尚未派发且并发已满时登记 defer，名额释放后 resume-deferred。";
   let status="unknown";
   try{
    const r=await tools.mcp__codex_app__send_message_to_thread({threadId:c.threadId,prompt});

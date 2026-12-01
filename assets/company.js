@@ -34,7 +34,7 @@ function startOffice() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x0a131a, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
-  renderer.domElement.setAttribute('aria-label', '像素公司三维场景，可拖动旋转、滚轮缩放、点击真实成员');
+  renderer.domElement.setAttribute('aria-label', '像素办公室，拖动平移、滚轮缩放、点击成员查看详情');
   renderer.domElement.setAttribute('role', 'img');
   renderer.domElement.tabIndex = 0;
   stage.append(renderer.domElement);
@@ -58,21 +58,26 @@ function startOffice() {
   scene.fog = new THREE.Fog(0x0a131a, 70, 150);
   // Keep every dynamically added room visible at the overview scale.
   const camera = new THREE.OrthographicCamera(-17, 17, 13, -13, 0.1, 1000);
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = .09;
-  controls.enablePan = true;
+  const controls = new OrbitControls(camera, stage);
+  controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+  controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+  controls.touches.ONE = THREE.TOUCH.PAN;
+  controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
+  controls.screenSpacePanning = true;
   controls.minZoom = .55;
   controls.maxZoom = 16;
   controls.minPolarAngle = .18;
   controls.maxPolarAngle = Math.PI * .47;
-  controls.target.set((grid.west + grid.east) / 2, .3, (grid.currentTop + grid.bottom) / 2);
+  let overview = true;
   const home = () => {
+    overview = true;
     const distance = Math.max(1, Math.hypot(floorWidth, grid.bottom - grid.currentTop) / 50);
-    camera.position.set((grid.west + grid.east) / 2 + 26.5 * distance, 33 * distance, (grid.currentTop + grid.bottom) / 2 + 34.4 * distance);
+    controls.target.set((grid.west + grid.east) / 2, 1.1, (grid.currentTop + grid.bottom) / 2);
+    camera.position.copy(controls.target).add(new THREE.Vector3(26.5, 33, 34.4).multiplyScalar(distance));
     camera.zoom = 1;
+    camera.far = Math.max(1000, 150 * distance);
+    scene.fog.near = 70 * distance; scene.fog.far = 150 * distance;
     document.querySelectorAll('#officeRooms button').forEach(button => button.setAttribute('aria-pressed', 'false'));
-    controls.target.set((grid.west + grid.east) / 2, .3, (grid.currentTop + grid.bottom) / 2);
     camera.updateProjectionMatrix();
     controls.update();
     if (officePlan) resize();
@@ -199,6 +204,11 @@ function startOffice() {
   const media = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reduced = media.matches;
   const statusNames = { working: '工作中', waiting: '等待中', completed: '已完成', stopped: '已停止', error: '需要关注' };
+  const nameSegments = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  function shortName(name) {
+    if (!nameSegments) return Array.from(name).slice(0, 6).join('');
+    return Array.from(nameSegments.segment(name), part => part.segment).slice(0, 6).join('');
+  }
   const colorByStatus = { working: 0x4dffc4, waiting: 0x9db8ff, completed: 0xffd666, stopped: 0x7b8794, error: 0xff6b5f };
   const hash = (value) => { let h = 2166136261; for (const c of String(value)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
   const isDormant = (m) => !m.isRoot && ['completed', 'stopped'].includes(m.status);
@@ -265,7 +275,6 @@ function startOffice() {
       persistInventory(); return;
     }
     layoutSignature = signature;
-    const previous = officePlan;
     officePlan = planOffice(stages, reservations);
     layoutSignature = JSON.stringify(officePlan.rooms.slice(1).map(room => [room.id, room.title, room.members.map(m => String(m.id)).sort(), room.seatCount, !!room.declared, !!room.pendingRemoval]));
     inventoryRooms = officePlan.rooms.filter(room => !room.isControl && !room.pendingRemoval).map(room => ({ id: room.id, title: room.title, declared: !!room.declared, seatCount: room.seatCount }));
@@ -318,7 +327,7 @@ function startOffice() {
       }
       if (actor.delivery) {
         const queue = deliveryQueues.get(actor.id) || [];
-        queue.unshift({ id: actor.delivery.id, targets: actor.delivery.targets.slice(actor.delivery.index), text: actor.delivery.text, expires: elapsed + 120 });
+        queue.unshift({ id: actor.delivery.id, targets: actor.delivery.targets.slice(actor.delivery.index), expires: actor.delivery.expires });
         deliveryQueues.set(actor.id, queue); actor.delivery = null; actor.document.visible = false;
       }
     }
@@ -337,15 +346,7 @@ function startOffice() {
     stage.dataset.entrance = JSON.stringify(companyEntrance(officePlan));
     stage.dataset.rooms = JSON.stringify(officePlan.rooms.map(room => ({ id: room.id, title: room.title, members: room.isControl ? board.members.filter(m => m.isRoot).map(m => String(m.id)) : room.members.map(m => String(m.id)), x: room.x, z: room.z, w: room.w, d: room.d, seatCount: room.seatCount, occupiedSeats: room.members.length })));
     renderRoomNavigation(officePlan.rooms);
-    if (!previous) home();
-    else {
-      const shift = (grid.currentTop + grid.bottom - previous.top - previous.bottom) / 2;
-      controls.target.z += shift; camera.position.z += shift;
-      const offset = camera.position.clone().sub(controls.target), minimum = Math.hypot(floorWidth, grid.bottom - grid.currentTop);
-      if (offset.length() < minimum) camera.position.copy(controls.target).add(offset.setLength(minimum));
-      controls.update();
-    }
-    resize();
+    if (overview) home(); else resize();
   }
   function renderRoomNavigation(stages) {
     const nav = document.getElementById('officeRooms'); if (!nav) return;
@@ -360,6 +361,7 @@ function startOffice() {
       button.append(number, title, count); button.title = '定位到 ' + stageInfo.title;
       button.addEventListener('click', () => {
         const room = rooms[stageInfo.id]; if (!room) return;
+        overview = false;
         nav.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
         controls.target.set(room.x, .3, room.z);
         const distance = Math.max(1, Math.hypot(floorWidth, grid.bottom - grid.currentTop) / 50);
@@ -393,7 +395,7 @@ function startOffice() {
     }
   }
 
-  const submissionIds = new Set(), deliveryQueues = new Map();
+  const seenHandoffs = new Map(), deliveryQueues = new Map();
   let submissionsInitialized = false, completedDeliveries = 0;
   stage.dataset.deliveryCount = '0'; stage.dataset.lastDelivery = '';
   stage.dataset.phoneCount = '0'; stage.dataset.pickupCount = '0';
@@ -401,23 +403,43 @@ function startOffice() {
   function ingestSubmissions(posts) {
     if (!Array.isArray(posts)) return;
     const initial = !submissionsInitialized; submissionsInitialized = true;
-    for (const post of posts) {
-      if (!post || post.id == null || submissionIds.has(String(post.id))) continue;
-      submissionIds.add(String(post.id));
-      if (initial || post.kind !== 'submission' || !post.submissionPath) continue;
-      if (post.at && Number.isFinite(Date.parse(post.at)) && Date.now() - Date.parse(post.at) > 300000) continue;
-      const sender = String(post.from), targets = [...new Set((Array.isArray(post.to) ? post.to : []).map(String))].filter(id => id !== sender && actors.has(id));
-      // No avatar is fabricated for human posts or members outside this board.
-      if (!actors.has(sender)) continue;
-      const text = String(post.text || '');
-      if (text.startsWith('[swarm:break coffee]')) {
-        for (const id of new Set([sender, ...targets])) cancelLegacyCoffee(actors.get(id));
-        continue;
+    const now = Date.now();
+    for (const [id, record] of seenHandoffs) if (record.at < now - 300000) seenHandoffs.delete(id);
+    function enqueue(key, id, timestamp, sender, recipients, legacyBreak = false) {
+      const at = Date.parse(timestamp);
+      if (!Number.isFinite(at) || at < now - 300000 || !recipients.length) return;
+      let record = seenHandoffs.get(key);
+      if (!record) {
+        record = { at, historical: initial, targets: new Set() };
+        seenHandoffs.set(key, record);
       }
-      if (!targets.length) continue;
+      if (record.historical || !actors.has(sender)) return;
+      // A native spawn can precede its child's first telemetry snapshot.
+      const targets = [...new Set(recipients.map(String))].filter(target => target !== sender && actors.has(target) && !record.targets.has(target));
+      if (!targets.length) return;
+      for (const target of targets) record.targets.add(target);
+      if (legacyBreak) {
+        for (const target of [sender, ...targets]) cancelLegacyCoffee(actors.get(target));
+        return;
+      }
       const queue = deliveryQueues.get(sender) || [];
-      if (queue.length < 4) queue.push({ id: String(post.id), targets, text: String(post.text || '').slice(0, 160), expires: elapsed + 120 });
+      queue.push({ id, targets, expires: now + 120000 });
       deliveryQueues.set(sender, queue);
+    }
+    for (const post of posts) {
+      if (!post || post.id == null || !Array.isArray(post.to)) continue;
+      const shared = post.kind === 'submission' && !!post.submissionPath;
+      if (!shared && !['assignment', 'message', 'result'].includes(post.kind)) continue;
+      const id = String(post.id), delivery = post.delivery || {};
+      const open = target => !['closed', 'replaced'].includes(delivery[target]?.status);
+      enqueue(id, id, post.at, String(post.from), post.to.filter(open), shared && String(post.text || '').startsWith('[swarm:break coffee]'));
+      if (shared) for (const [target, state] of Object.entries(delivery)) {
+        if (!state.assignment || !open(target)) continue;
+        const decision = delivery[state.assignment.fromTarget]?.resolution;
+        if (decision?.replacement === target) {
+          enqueue(JSON.stringify([id, target, state.assignment.at]), id, state.assignment.at, decision.owner, [target]);
+        }
+      }
     }
     for (const id of deliveryQueues.keys()) if (!actors.has(id)) deliveryQueues.delete(id);
   }
@@ -448,7 +470,7 @@ function startOffice() {
     if (reduced) {
       if (actor.delivery) {
         const queue = deliveryQueues.get(actor.id) || [];
-        if (queue.length < 4) queue.unshift({ id: actor.delivery.id, targets: actor.delivery.targets.slice(actor.delivery.index), text: actor.delivery.text, expires: actor.delivery.expires });
+        queue.unshift({ id: actor.delivery.id, targets: actor.delivery.targets.slice(actor.delivery.index), expires: actor.delivery.expires });
         deliveryQueues.set(actor.id, queue); actor.delivery = null; actor.document.visible = false;
         actor.group.position.copy(actor.target); actor.route = [];
       }
@@ -457,7 +479,7 @@ function startOffice() {
     if (paused || dt <= 0) return;
     if (!actor.delivery) {
       const queue = deliveryQueues.get(actor.id);
-      while (queue?.length && queue[0].expires < elapsed) queue.shift();
+      while (queue?.length && queue[0].expires < Date.now()) queue.shift();
       if (!queue?.length || actor.route.length || actor.coffee) return;
       actor.delivery = { ...queue.shift(), index: 0, phase: 'outbound', route: [], handed: 0 };
       approachRecipient(actor);
@@ -508,7 +530,8 @@ function startOffice() {
     const sleepLabel = document.createElement('span'); sleepLabel.className = 'office-sleep-label'; sleepLabel.textContent = 'zzz'; sleepLabel.hidden = true; sleepLabel.setAttribute('aria-hidden', 'true'); labels.append(sleepLabel); sleepLabels.set(String(member.id), sleepLabel);
     const waitLabel = document.createElement('span'); waitLabel.className = 'office-wait-label'; waitLabel.hidden = true; waitLabel.setAttribute('role', 'img'); waitLabel.setAttribute('aria-label', '等待中，坐在个人工位等候'); labels.append(waitLabel); waitLabels.set(String(member.id), waitLabel);
     const alertLabel = document.createElement('span'); alertLabel.className = 'office-alert-label'; alertLabel.textContent = '!'; alertLabel.hidden = true; alertLabel.setAttribute('role', 'img'); alertLabel.setAttribute('aria-label', '需要关注'); labels.append(alertLabel); alertLabels.set(String(member.id), alertLabel);
-    label.addEventListener('click', (event) => { event.stopPropagation(); selectMember(String(member.id), false); });
+    label.dataset.memberId = String(member.id);
+    label.addEventListener('click', event => { if (!event.detail) selectMember(String(member.id), false); });
     label.setAttribute('aria-describedby', 'officeTaskTooltip');
     const enter = () => { hoveredId = String(member.id); needsFrame = true; };
     const leave = () => { if (hoveredId === String(member.id)) hoveredId = null; needsFrame = true; };
@@ -569,7 +592,7 @@ function startOffice() {
     stage.dataset.arrivingCount = String(arriving); stage.dataset.departingCount = String(departingActors.size);
     stage.dataset.agentCount = String(actors.size); stage.dataset.visibleAgentCount = String(actors.size + departingActors.size);
     const note = document.getElementById('officeEmployment');
-    const text = arriving || departingActors.size ? `${arriving} 位新同事入职中 · ${departingActors.size} 位成员离职中` : `本次招聘 ${stage.dataset.recruitmentCount} 位 · 已离场 ${stage.dataset.departureCount} 位`;
+    const text = [arriving && `${arriving} 位新同事入职中`, departingActors.size && `${departingActors.size} 位成员离职中`].filter(Boolean).join(' · ');
     if (note && note.textContent !== text) note.textContent = text;
   }
   function deselectMember() {
@@ -584,6 +607,7 @@ function startOffice() {
     selectedId = id;
     actors.forEach((a) => { a.select.visible = a.id === id; a.label.classList.toggle('selected', a.id === id); });
     if (focus) {
+      overview = false;
       controls.target.set(actor.group.position.x, .7, actor.group.position.z);
       camera.position.copy(controls.target).add(new THREE.Vector3(20, 24, 26));
       camera.zoom = Math.max(camera.zoom, 1.4); camera.updateProjectionMatrix(); controls.update();
@@ -615,8 +639,7 @@ function startOffice() {
       if (actor.member.status !== member.status) actor.changedAt = elapsed;
       actor.member = member;
       const fullName = window.displayMemberName(member);
-      const nameChars = Array.from(fullName);
-      actor.shortName = nameChars.length > 10 ? nameChars.slice(0, 9).join('') + '…' : fullName;
+      actor.shortName = shortName(fullName);
       // updateLabels owns the displayed text during telemetry refreshes.
       actor.detail.textContent = '';
       actor.detail.setAttribute('aria-hidden', 'true');
@@ -657,7 +680,7 @@ function startOffice() {
     updateRoomCounts();
     stage.dataset.agentCount = String(actors.size);
     empty.style.display = actors.size || departingActors.size ? 'none' : '';
-    say(`主控 + ${officePlan?.stageCount || 0} 个环节 · 文件送达收件人工位 · 点击成员查看详情`);
+    say('拖动平移 · 点击角色查看会话');
     ingestSubmissions(next.posts);
     if (liveAudit) liveAudit.sync();
     rebuildEdges(); needsFrame = true; if (!active || paused) renderOnce();
@@ -902,6 +925,12 @@ function startOffice() {
       sync() { report.syncs++; inspectNames('sync'); },
       sample(now) {
         report.frames++;
+        const corners = [];
+        for (const x of [grid.west, grid.east]) for (const y of [-.9, 3.1]) for (const z of [grid.currentTop, grid.bottom]) {
+          const corner = new THREE.Vector3(x, y, z).project(camera);
+          corners.push([corner.x, corner.y]);
+        }
+        report.camera = { target: xyz(controls.target), zoom: camera.zoom, overview, viewport: [width, height], corners };
         const cameraNow = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, width, height];
         const cameraStable = lastCamera && !difference(cameraNow, lastCamera, .00001); lastCamera = cameraNow;
         for (const a of actors.values()) {
@@ -912,6 +941,8 @@ function startOffice() {
           const current = { position, target, scale, pose, name: a.name.textContent, width: rect.width, height: rect.height,
             left: parseFloat(a.label.style.left), top: parseFloat(a.label.style.top), visible };
           if (a.member.isRoot) {
+            a.head.getWorldPosition(projected).project(camera);
+            report.root.screen = [(projected.x + 1) * width / 2, (1 - projected.y) * height / 2];
             Object.assign(report.root, { position, target, slotKind: a.slotKind, route: (a.delivery?.route || a.route).map(xyz), id: a.id, room: a.room, status: a.member.status, isWatchingTV: !!a.isWatchingTV, isSleeping: !!a.isSleeping, isCalling: !!a.isCalling, delivery: a.delivery?.phase || null, carryingDocument: !!a.document.visible, insideBoss: insideCoordination(a.group.position) });
             if (a.isWatchingTV) { report.root.tvFrames++; if (!r.tv) report.root.tvVisits++; } r.tv = !!a.isWatchingTV;
           } else if (excluded.has(a.id)) {
@@ -972,7 +1003,7 @@ function startOffice() {
     controls.update(); updateEdges(); updateEmploymentDisplay();
     const transfer = document.getElementById('officeTransfer');
     const inTransit = [...actors.values()].filter(a => a.delivery && a.delivery.phase !== 'settling').length;
-    const transferText = inTransit ? `${inTransit} 位成员正在工位间递送文件` : Number(stage.dataset.deskHandoffCount) > 0 ? `已完成 ${stage.dataset.deskHandoffCount} 次工位交接` : '文件直接送达收件人工位';
+    const transferText = inTransit ? `${inTransit} 位成员正在工位间交接` : '';
     if (transfer && transfer.textContent !== transferText) transfer.textContent = transferText;
     renderer.render(scene, camera); updateLabels(); needsFrame = false;
     stage.dataset.renderCount = String(++renderCount);
@@ -985,11 +1016,16 @@ function startOffice() {
     raf = requestAnimationFrame(frame);
     if (now - lastFrame < 1000 / 30) return;
     if ((paused || reduced) && !needsFrame) { controls.update(); return; }
-    const dt = Math.max(0, Math.min((now - lastTime) / 1000, .07)); lastTime = now; lastFrame = now;
-    if (!paused) elapsed += dt;
+    const dt = Math.max(0, Math.min((now - lastTime) / 1000, .5)); lastTime = now; lastFrame = now;
     if (!paused) {
-      for (const actor of [...actors.values(), ...departingActors.values()]) animateActor(actor, dt);
-      advanceEmployment();
+      // Slow renderers still advance real-time arrivals and handoffs. Small
+      // movement steps preserve aisle turns and pose transitions between frames.
+      const steps = Math.max(1, Math.ceil(dt / .07)), step = dt / steps;
+      for (let i = 0; i < steps; i++) {
+        elapsed += step;
+        for (const actor of [...actors.values(), ...departingActors.values()]) animateActor(actor, step);
+        advanceEmployment();
+      }
     }
     renderOnce();
   }
@@ -1007,8 +1043,9 @@ function startOffice() {
     // Fit the actual rotated footprint, including narrow portrait panels.
     const view = camera.matrixWorld.elements, depth = grid.bottom - grid.currentTop + grid.edge * 2;
     const projectedW = Math.abs(view[0]) * floorWidth + Math.abs(view[2]) * depth;
-    const projectedH = Math.abs(view[4]) * floorWidth + Math.abs(view[6]) * depth + Math.abs(view[5]) * 3.2;
-    const halfHeight = Math.max(6.5, (projectedH + 2) / 2, (projectedW + 2) / (aspect * 2));
+    const projectedH = Math.abs(view[4]) * floorWidth + Math.abs(view[6]) * depth + Math.abs(view[5]) * 4;
+    const usableW = Math.max(.6, 1 - 24 / width), usableH = Math.max(.6, 1 - 48 / height);
+    const halfHeight = overview ? Math.max(4, projectedH / (2 * usableH), projectedW / (2 * aspect * usableW)) : camera.top;
     camera.left = -halfHeight * aspect; camera.right = halfHeight * aspect; camera.top = halfHeight; camera.bottom = -halfHeight;
     camera.updateProjectionMatrix(); needsFrame = true; if (active && !contextLost) renderOnce();
   }
@@ -1018,22 +1055,41 @@ function startOffice() {
     raycaster.setFromCamera(pointer, camera);
     return raycaster.intersectObjects(actorGroup.children, true).find(hit => hit.object.userData.memberId)?.object.userData.memberId || null;
   }
-  let pointerDown = null;
-  renderer.domElement.addEventListener('pointerdown', e => { pointerDown = { x: e.clientX, y: e.clientY }; });
-  renderer.domElement.addEventListener('pointerup', e => {
-    if (pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) < 6) { const id = pick(e); if (id) selectMember(id, false); else deselectMember(); }
-    pointerDown = null;
-  });
-  renderer.domElement.addEventListener('pointermove', e => { hoveredId = pick(e); renderer.domElement.style.cursor = hoveredId ? 'pointer' : 'grab'; needsFrame = true; });
+  const fingers = new Set();
+  let press = null;
+  stage.addEventListener('pointerdown', e => {
+    fingers.add(e.pointerId);
+    press = fingers.size === 1 ? { x: e.clientX, y: e.clientY, button: e.button, label: e.target.closest('.office-person-label')?.dataset.memberId, dragged: false } : null;
+    if (fingers.size > 1) overview = false;
+  }, true);
+  stage.addEventListener('pointermove', e => {
+    if (press && fingers.has(e.pointerId) && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 6) {
+      press.dragged = true;
+      overview = false;
+    }
+    hoveredId = press?.dragged || fingers.size > 1 ? null : e.target.closest('.office-person-label')?.dataset.memberId || pick(e);
+    renderer.domElement.style.cursor = press?.dragged ? 'grabbing' : hoveredId ? 'pointer' : 'grab';
+    needsFrame = true;
+  }, true);
+  stage.addEventListener('pointerup', e => {
+    if (fingers.delete(e.pointerId) && press?.button === 0 && !press.dragged && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) {
+      const id = press.label || pick(e);
+      if (id) selectMember(id, false); else deselectMember();
+    }
+    press = null;
+  }, true);
+  stage.addEventListener('pointercancel', e => { fingers.delete(e.pointerId); press = null; });
+  stage.addEventListener('wheel', () => { overview = false; }, { capture: true, passive: true });
   renderer.domElement.addEventListener('pointerleave', () => { hoveredId = null; needsFrame = true; });
   renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); contextLost = true; stage.dataset.webglState = 'lost'; stop(); say('3D 显示暂时中断，正在等待恢复；成员数据仍保留。'); });
   renderer.domElement.addEventListener('webglcontextrestored', () => { contextLost = false; stage.dataset.webglState = 'ready'; say(`${actors.size} 位真实成员 · 3D 显示已恢复`); resize(); resume(); });
   document.getElementById('officeReset')?.addEventListener('click', home);
-  for (const [id, multiplier] of [['officeZoomIn', 1.2], ['officeZoomOut', 1 / 1.2]]) document.getElementById(id)?.addEventListener('click', () => { camera.zoom = THREE.MathUtils.clamp(camera.zoom * multiplier, .55, controls.maxZoom); camera.updateProjectionMatrix(); needsFrame = true; if (paused) renderOnce(); });
+  for (const [id, multiplier] of [['officeZoomIn', 1.2], ['officeZoomOut', 1 / 1.2]]) document.getElementById(id)?.addEventListener('click', () => { overview = false; camera.zoom = THREE.MathUtils.clamp(camera.zoom * multiplier, .55, controls.maxZoom); camera.updateProjectionMatrix(); needsFrame = true; if (paused) renderOnce(); });
   document.getElementById('officePause')?.addEventListener('click', event => {
     paused = !paused; event.currentTarget.setAttribute('aria-pressed', String(paused)); event.currentTarget.textContent = paused ? '继续动态' : '暂停动态';
+    lastTime = performance.now();
     updateAnimationState();
-    say(paused ? '人物动态已暂停，仍可旋转、缩放和查看成员。' : `${actors.size} 位真实成员 · 动态已继续`); needsFrame = true;
+    say(paused ? '人物动态已暂停，仍可平移、缩放和查看成员。' : `${actors.size} 位真实成员 · 动态已继续`); needsFrame = true;
   });
   document.getElementById('officeLinks')?.addEventListener('change', () => { needsFrame = true; if (paused) renderOnce(); });
   renderer.domElement.addEventListener('keydown', event => {

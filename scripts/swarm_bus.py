@@ -38,6 +38,10 @@ NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)  # symlink-open guard; absent on Windows
 NONBLOCK = getattr(os, 'O_NONBLOCK', 0)  # non-blocking open flag; absent on Windows
 
 
+class SubmissionConflict(ValueError):
+    """A client reused a submission key for different content."""
+
+
 def now():
     return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
 
@@ -276,6 +280,53 @@ class Bus:
                     os.fsync(stream.fileno())
             yield stream
 
+    @staticmethod
+    def _recipient_ids(text, mentions, members, aliases, sender_id):
+        targets = set()
+        requested = list(mentions) + [match.group(1).rstrip('.,:') for match in MENTION.finditer(text)]
+        for raw in requested:
+            alias = string(raw, 'mention').removeprefix('@')
+            if alias == 'all':
+                targets.update(members)
+                continue
+            matches = aliases.get(alias, set())
+            if len(matches) != 1:
+                raise ValueError(f'unknown or ambiguous mention: {alias}')
+            targets.update(matches)
+        targets.discard(sender_id)
+        return [ident for ident in members if ident in targets]
+
+    def _replay_submission(self, ident, text, mentions, members, aliases, attachments, native_dispatch):
+        event = self._load(ident)
+        # Legacy events recorded resolved recipients, without the original mentions.
+        conflict = SubmissionConflict('该提交键已用于不同内容、收件人或附件')
+        if 'requestMentions' in event:
+            same_targets = event['requestMentions'] == mentions
+        else:
+            try:
+                resolved = self._recipient_ids(text, mentions, members, aliases, event['from'])
+            except ValueError:
+                raise conflict from None
+            same_targets = set(event['to']) == set(resolved)
+        if (event['text'] != text or not same_targets or len(event['attachments']) != len(attachments)
+                or event.get('requestNativeDispatch', native_dispatch) != native_dispatch):
+            raise conflict
+        for raw, saved in zip(attachments, event['attachments']):
+            try:
+                fd, source, size = self._attachment(raw)
+            except FileNotFoundError:
+                # An identical retry can recover the committed snapshot after the source is removed.
+                if str((self.workspace / raw).resolve()) == saved['sourcePath']:
+                    continue
+                raise conflict from None
+            with os.fdopen(fd, 'rb') as stream:
+                if str(source) != saved['sourcePath'] or size != saved['size']:
+                    raise conflict
+                digest = hashlib.sha256(stream.read(MAX_FILE + 1)).hexdigest()
+                if digest != saved['sha256']:
+                    raise conflict
+        return event
+
     def publish(self, sender, text, mentions, attachments, roster, client_id=None,
                 native_dispatch=False, lease_seconds=MAX_NATIVE_LEASE):
         members, aliases = roster_index(roster)
@@ -296,19 +347,7 @@ class Bus:
             raise ValueError('text or attachment is required')
         if client_id is not None:
             string(client_id, 'client id', 128)
-        targets = set()
-        requested = list(mentions) + [match.group(1).rstrip('.,:') for match in MENTION.finditer(text)]
-        for raw in requested:
-            alias = string(raw, 'mention').removeprefix('@')
-            if alias == 'all':
-                targets.update(members)
-                continue
-            matches = aliases.get(alias, set())
-            if len(matches) != 1:
-                raise ValueError(f'unknown or ambiguous mention: {alias}')
-            targets.update(matches)
-        targets.discard(sender_id)
-        target_ids = [ident for ident in members if ident in targets]
+        request_mentions = sorted({string(raw, 'mention').removeprefix('@') for raw in mentions})
         if type(native_dispatch) is not bool:
             raise ValueError('native_dispatch must be a boolean')
         if type(lease_seconds) not in (int, float) or not 0 < lease_seconds <= MAX_NATIVE_LEASE or not math.isfinite(lease_seconds):
@@ -316,17 +355,13 @@ class Bus:
         # The persisted ISO timestamps have microsecond resolution. Round a
         # positive requested lease up to that resolution, still bounded by 120s.
         lease_micros = max(1, math.ceil(lease_seconds * 1_000_000))
-        if native_dispatch:
-            if sender_id == 'human' or not target_ids:
-                raise ValueError('native dispatch requires a real sender and recipients')
-            if any(members[target]['parentId'] != sender_id for target in target_ids):
-                raise ValueError('native dispatch owner must be the direct parent of every recipient')
         client_key = hashlib.sha256((sender_id + '\x00' + client_id).encode()).hexdigest() if client_id else None
         with self._lock(), self._journal_writer() as journal:
             if client_key:
                 client_file = self.root / 'clients' / client_key
                 if client_file.exists():
-                    return self._load(self._read_json(client_file)['id'])
+                    return self._replay_submission(self._read_json(client_file)['id'], text, request_mentions,
+                                                   members, aliases, attachments, native_dispatch)
                 # The journal commit can survive an interrupted client-file write.
                 # Consult the complete, incremental journal index before publishing.
                 with self._pending_index() as db:
@@ -335,7 +370,13 @@ class Bus:
                                           (sender_id, client_id)).fetchone()
                 if existing:
                     self._atomic(client_file, {'id': existing[0]})
-                    return self._load(existing[0])
+                    return self._replay_submission(existing[0], text, request_mentions, members, aliases, attachments, native_dispatch)
+            target_ids = self._recipient_ids(text, mentions, members, aliases, sender_id)
+            if native_dispatch:
+                if sender_id == 'human' or not target_ids:
+                    raise ValueError('native dispatch requires a real sender and recipients')
+                if any(members[target]['parentId'] != sender_id for target in target_ids):
+                    raise ValueError('native dispatch owner must be the direct parent of every recipient')
             ident, at = str(uuid.uuid4()), now()
             folder = self.root / 'artifacts' / ident
             folder.mkdir(mode=0o700)
@@ -374,6 +415,9 @@ class Bus:
                          'targetPaths': {target: members[target]['path'] for target in target_ids},
                          'routes': {target: dispatch_route(members, self.thread_id, target) for target in target_ids},
                          'delivery': {target: {'status': 'queued', 'at': at} for target in target_ids}}
+                if client_key:
+                    event['requestMentions'] = request_mentions
+                    event['requestNativeDispatch'] = native_dispatch
                 if native_dispatch:
                     expires = (datetime.fromisoformat(at.replace('Z', '+00:00')) + timedelta(microseconds=lease_micros)).isoformat().replace('+00:00', 'Z')
                     for state in event['delivery'].values():
@@ -475,6 +519,111 @@ class Bus:
             self._atomic(self.root / 'status' / (row['id'] + '.json'), row['delivery'])
             return {'eventId': row['id'], 'targetId': target, 'released': True, 'status': 'queued'}
 
+    def _coordinator(self, row, target, owner, members):
+        if target not in row['delivery']:
+            raise ValueError('target is not a recipient')
+        owners = [i for i, m in members.items() if owner in (i, m['path'])]
+        assignment = row['delivery'][target].get('assignment', {})
+        route = assignment.get('route', row.get('routes', {}).get(target, {}))
+        parent = members.get(target, {}).get('parentId') or route.get('directParentId')
+        if len(owners) != 1 or owners[0] not in (self.thread_id, parent):
+            raise ValueError('only the current root or direct parent can reconcile this delivery')
+        return owners[0]
+
+    def _check_inflight(self, row, target, notice, *, stopped=False):
+        state = row['delivery'][target]
+        allowed = ('queued', 'error', 'dispatched') if stopped else ('queued', 'error')
+        if (state['status'] not in allowed or (state.get('dispatchedAt') and not stopped)
+                or self.native_claim_active(row, target) or notice.get('status') == 'sending'):
+            raise ValueError('delivery is settled, claimed, or may be in flight')
+
+    def _stopped_receipt(self, path, ident, target):
+        fd, source, _ = self._attachment(path)
+        with os.fdopen(fd, 'rb') as stream:
+            data = stream.read(64 * 1024 + 1)
+        if len(data) > 64 * 1024:
+            raise ValueError('stop receipt exceeds 64 KiB')
+        evidence = json.loads(data)
+        if (not isinstance(evidence, dict) or evidence.get('eventId') != ident
+                or evidence.get('targetId') != target or evidence.get('status') != 'stopped'):
+            raise ValueError('stop receipt must identify this event, original recipient and a stopped outcome')
+        native_ref = string(evidence.get('nativeRef'), 'native stop receipt reference', 512)
+        return {'path': str(source), 'sha256': hashlib.sha256(data).hexdigest(), 'nativeRef': native_ref}
+
+    def retire(self, ident, target, owner, reason, confirmed, roster, replacement=None, stopped_receipt=None):
+        """Close an absent recipient or atomically hand their slot to a new member."""
+        if confirmed is not True:
+            raise ValueError('confirm no native dispatch is in flight')
+        string(reason, 'reason', 512)
+        with self._lock():
+            members, _ = roster_index(self._read_json(self._roster_file) if self._roster_file.exists() else roster)
+            row = self._load(ident)
+            owner = self._coordinator(row, target, owner, members)
+            state = row['delivery'][target]
+            decision = {'owner': owner, 'reason': reason, 'replacement': replacement}
+            if stopped_receipt is not None:
+                decision['stoppedReceipt'] = self._stopped_receipt(stopped_receipt, ident, target)
+            if state.get('resolution') == decision:
+                return {'eventId': ident, 'targetId': target, **state}
+            if target in members:
+                raise ValueError('retirement requires a recipient absent from the current roster')
+            notices = self._read_object(self._notices_file)
+            self._check_inflight(row, target, notices.get(ident + ':' + target, {}), stopped=stopped_receipt is not None)
+            at = now()
+            if replacement is not None:
+                if replacement not in members or replacement in row['delivery']:
+                    raise ValueError('replacement must be a current member without a delivery for this event')
+                if owner != self.thread_id and members[replacement]['parentId'] != owner:
+                    raise ValueError('a parent can only replace with its own direct child')
+                route = dispatch_route(members, self.thread_id, replacement)
+                if route['kind'] == 'unresolved':
+                    raise ValueError('replacement has no current route')
+                row['delivery'][replacement] = {
+                    'status': 'queued', 'at': at,
+                    'assignment': {'fromTarget': target, 'at': at, 'path': members[replacement]['path'], 'route': route},
+                }
+                # Error deliveries can already have been pruned from the index.
+                # Index first, then commit both recipient states in one status file.
+                with self._pending_index() as db:
+                    db.execute('INSERT OR IGNORE INTO pending VALUES (?)', (ident,))
+            if state['status'] == 'dispatched':
+                state.setdefault('dispatchedAt', state['at'])
+            state.update(status='replaced' if replacement else 'closed', previousStatus=state['status'],
+                         previousAt=state['at'], at=at, resolution=decision)
+            self._atomic(self.root / 'status' / (ident + '.json'), row['delivery'])
+            return {'eventId': ident, 'targetId': target, **state}
+
+    def defer_notice(self, ident, target, owner, reason, confirmed, roster, *, resume=False):
+        if confirmed is not True:
+            raise ValueError('confirm no native dispatch is in flight')
+        with self._lock():
+            members, _ = roster_index(self._read_json(self._roster_file) if self._roster_file.exists() else roster)
+            row = self._load(ident)
+            owner = self._coordinator(row, target, owner, members)
+            if target not in members or row['delivery'][target]['status'] != 'queued':
+                raise ValueError('only a current queued recipient can be deferred or resumed')
+            key = ident + ':' + target
+            notices = self._read_object(self._notices_file)
+            previous = notices.get(key, {})
+            self._check_inflight(row, target, previous)
+            if resume:
+                if previous.get('status') != 'deferred':
+                    raise ValueError('only an explicitly deferred notice can be resumed')
+                del notices[key]
+            else:
+                string(reason, 'reason', 512)
+                notices[key] = {'status': 'deferred', 'owner': owner, 'reason': reason, 'at': now()}
+            self._atomic(self._notices_file, notices)
+            return {'eventId': ident, 'targetId': target, 'notice': 'ready' if resume else 'deferred'}
+
+    def backlog(self, limit, notice_filter=None):
+        if not 1 <= limit <= 20:
+            raise ValueError('backlog limit must be between 1 and 20')
+        states = {notice_filter} if notice_filter else {'ready', 'deferred'}
+        jobs = self.pending_wakes(include_claimed=False, include_text=False, notice_states=states, limit=limit)
+        fields = ('eventId', 'targetId', 'submissionPath', 'route', 'notice')
+        return {'pending': [{key: job[key] for key in fields} for job in jobs]}
+
     @contextmanager
     def _pending_index(self):
         # Called under bus.lock. Update the pending set, retry keys and journal
@@ -525,10 +674,11 @@ class Bus:
             if not row or committed != row[0]:
                 db.execute('INSERT OR REPLACE INTO cursor VALUES (2, ?)', (committed,))
 
-    def pending_wakes(self, include_claimed=True, *, include_text=True, event_ids=None):
+    def pending_wakes(self, include_claimed=True, *, include_text=True, event_ids=None, notice_states=None, limit=None):
         pending = []
         with self._lock(), self._pending_index() as db:
             members = None
+            notices = self._read_object(self._notices_file) if notice_states is not None else {}
             if self._roster_file.exists():
                 # Routing uses stable IDs even if a later batch reused a stage or nickname.
                 members = {m['id']: m for m in self._read_json(self._roster_file)}
@@ -546,14 +696,24 @@ class Bus:
                     db.execute('DELETE FROM pending WHERE event = ?', (ident,))
                 for target in queued:
                     if include_claimed or not self.native_claim_active(row, target):
+                        if notice_states is not None:
+                            notice = notices.get(ident + ':' + target)
+                            notice_status = 'ready' if _notice_is_eligible(notice) else notice.get('status')
+                            if notice_status not in notice_states:
+                                continue
+                        assignment = row['delivery'][target].get('assignment', {})
                         route = (dispatch_route(members, self.thread_id, target) if members is not None
-                                 else row.get('routes', {}).get(target, {'kind': 'unresolved'}))
-                        job = {'eventId': ident, 'targetId': target, 'targetPath': row['targetPaths'][target],
+                                 else assignment.get('route') or row.get('routes', {}).get(target, {'kind': 'unresolved'}))
+                        job = {'eventId': ident, 'targetId': target, 'targetPath': assignment.get('path') or row['targetPaths'][target],
                                'sender': row['from'], 'status': 'queued', 'route': route,
                                'submissionPath': row['submissionPath'], 'at': row['at']}
                         if include_text:
                             job['text'] = row['text']
+                        if notice_states is not None:
+                            job['notice'] = notice_status
                         pending.append(job)
+                        if limit is not None and len(pending) >= limit:
+                            return pending
         return pending
 
     def bridge_heartbeat(self):
@@ -621,7 +781,7 @@ class Bus:
             event = self._load(ident)
         except (OSError, ValueError):
             event = None
-        if not event or target not in event.get('to', []):
+        if not event or target not in event.get('delivery', {}):
             raise ValueError('Notification target is not a real recipient')
         return event
 
@@ -673,7 +833,7 @@ class Bus:
         if not 1 <= limit <= 100:
             raise ValueError('inbox limit must be between 1 and 100')
         def matches(row):
-            return not member or not row['to'] or member in row['to']
+            return not member or not row['to'] or member in row['delivery']
         with self._lock():
             if ident:
                 row = self._load(ident)
@@ -699,10 +859,13 @@ class Bus:
                                 if before:
                                     break
                                 continue
-                            if (not after or reached) and row.get('kind') == 'submission' and matches(row):
-                                rows.append(row)
-                                if after and len(rows) == limit:
-                                    break
+                            if (not after or reached) and row.get('kind') == 'submission':
+                                if member and row['to'] and member not in row['to']:
+                                    row = self._overlay(row)
+                                if matches(row):
+                                    rows.append(row)
+                                    if after and len(rows) == limit:
+                                        break
                 if cursor and not reached:
                     raise ValueError('unknown inbox cursor')
                 rows = [self._overlay(row) for row in rows]
@@ -720,14 +883,16 @@ class Bus:
         string(error, 'error', 2000, empty=True)
         with self._lock():
             row = self._load(event_id)
-            if target not in row['to']:
+            if target not in row['delivery']:
                 raise ValueError('target is not a recipient of this event')
             previous = row['delivery'][target]['status']
             allowed = {'queued': STATES, 'error': STATES, 'dispatched': {'dispatched', 'received', 'error'}, 'received': {'received'}}
             dispatched_at = row['delivery'][target].get('dispatchedAt')
-            if status not in allowed[previous] or (status == 'queued' and dispatched_at):
+            if status not in allowed.get(previous, set()) or (status == 'queued' and dispatched_at):
                 raise ValueError('delivery status cannot move backwards')
             state = {'status': status, 'at': now(), 'error': error}
+            if 'assignment' in row['delivery'][target]:
+                state['assignment'] = row['delivery'][target]['assignment']
             if status == 'dispatched' or dispatched_at or previous == 'dispatched':
                 state['dispatchedAt'] = dispatched_at or (row['delivery'][target]['at'] if previous == 'dispatched' else state['at'])
             row['delivery'][target] = state
@@ -758,6 +923,20 @@ def main(argv=None):
     release.add_argument('--event', required=True)
     release.add_argument('--target', required=True)
     release.add_argument('--sender', required=True)
+    for command in ('retire', 'defer', 'resume-deferred'):
+        reconcile = commands.add_parser(command)
+        reconcile.add_argument('--event', required=True)
+        reconcile.add_argument('--target', required=True, help='Stable recipient ID')
+        reconcile.add_argument('--owner', required=True, help='Current root or direct parent ID/path')
+        reconcile.add_argument('--confirm-no-inflight', action='store_true', required=True)
+        if command != 'resume-deferred':
+            reconcile.add_argument('--reason', required=True)
+        if command == 'retire':
+            reconcile.add_argument('--replace-with', help='Optional current member ID')
+            reconcile.add_argument('--stopped-receipt', help='Workspace JSON receipt binding an original native stop to this event')
+    backlog = commands.add_parser('backlog', help='Inspect a compact page of ready or explicitly deferred work')
+    backlog.add_argument('--limit', type=int, default=8)
+    backlog.add_argument('--notice', choices=('ready', 'deferred'))
     inbox = commands.add_parser('inbox')
     inbox.add_argument('--member')
     page = inbox.add_mutually_exclusive_group()
@@ -784,6 +963,14 @@ def main(argv=None):
             result = {'event': event, 'submissionPath': event['submissionPath']}
         elif args.command == 'release-native':
             result = bus.release_native(args.event, args.target, args.sender, roster)
+        elif args.command == 'retire':
+            result = bus.retire(args.event, args.target, args.owner, args.reason,
+                                args.confirm_no_inflight, roster, args.replace_with, args.stopped_receipt)
+        elif args.command in ('defer', 'resume-deferred'):
+            result = bus.defer_notice(args.event, args.target, args.owner, getattr(args, 'reason', None),
+                                      args.confirm_no_inflight, roster, resume=args.command == 'resume-deferred')
+        elif args.command == 'backlog':
+            result = bus.backlog(args.limit, args.notice)
         elif args.command == 'inbox':
             member = args.member
             if member:

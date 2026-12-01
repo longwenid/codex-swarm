@@ -73,6 +73,7 @@
 !/tests/browser-support.cjs
 !/tests/hq-browser.cjs
 !/tests/hq-control-route.cjs
+!/tests/hq-scene-interaction.cjs
 !/tests/hq-employment.cjs
 !/tests/hq-grid-exit.cjs
 !/tests/hq-grid.cjs

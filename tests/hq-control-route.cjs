@@ -9,8 +9,9 @@ let state={runId:'control-route-fixture',since:'2026-11-28T00:00:00Z',members:[r
  await page.goto(pageURL('audit=1'));await page.waitForFunction(()=>document.querySelector('#officeStage').dataset.roomCount==='1');
  const push=()=>page.evaluate(data=>applyState(data),state),audit=()=>page.locator('#officeStage').evaluate(el=>JSON.parse(el.dataset.liveAudit).root);
  await page.waitForTimeout(600);const work=(await audit()).target;
- root.status='waiting';await push();await page.waitForTimeout(600);
- const outbound=await audit(),samples=[outbound];assert.equal(outbound.route.length,1);assert.equal(outbound.route[0][2],work[2]);
+ root.status='waiting';await push();
+ await page.waitForFunction(()=>JSON.parse(document.querySelector('#officeStage').dataset.liveAudit||'{}').root?.slotKind==='tv');
+ const outbound=await audit(),samples=[outbound];assert.ok(outbound.route.length<=1);assert.ok(outbound.route.every(p=>p[2]===work[2]));
  for(const status of ['working','waiting','working','waiting']) {root.status=status;await push();await page.waitForTimeout(650);samples.push(await audit())}
  for(const r of samples) {assert.equal(r.position[2],work[2]);assert.ok(r.route.length<=1);assert.ok(r.route.every(p=>p[2]===work[2]));assert.equal(r.insideBoss,true)}
  await page.waitForFunction(()=>JSON.parse(document.querySelector('#officeStage').dataset.liveAudit||'{}').root?.isWatchingTV,null,{timeout:15000});

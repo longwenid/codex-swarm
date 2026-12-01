@@ -17,20 +17,34 @@ let state={runId:'employment-fixture',updatedAt:new Date().toISOString(),stages:
  assert.equal(await page.locator('#officeStage').getAttribute('data-recruitment-count'),'0');
  const push=()=>page.evaluate(data=>applyState(data),state);
  const audit=()=>page.locator('#officeStage').evaluate(el=>JSON.parse(el.dataset.liveAudit));
- state.members.push(worker('new')); await push();
+ state.members.push(worker('new'));
+ await page.evaluate(data => {
+   // Capture the moving recruit in the browser as soon as an audited frame is available.
+   const stage = document.querySelector('#officeStage');
+   const sample = new MutationObserver(() => {
+     const recruit = JSON.parse(stage.dataset.liveAudit || '{}').participants?.new;
+     if (recruit?.lifecycle !== 'arriving') return;
+     sample.disconnect();
+     window.arrivalFrame = recruit;
+     document.querySelector('#officePause').click();
+   });
+   sample.observe(stage,{attributes:true,attributeFilter:['data-live-audit']});
+   applyState(data);
+ },state);
+ await page.waitForFunction(() => !!window.arrivalFrame);
  assert.equal(await page.locator('#officeStage').getAttribute('data-recruitment-count'),'1');
  assert.equal(await page.locator('#officeStage').getAttribute('data-arriving-count'),'1');
- await page.waitForTimeout(700);
- const arrival=await audit();assert.equal(arrival.participants.new.lifecycle,'arriving');
- assert.notDeepEqual(arrival.participants.new.position,arrival.participants.new.target);
+ const arrival = await page.evaluate(() => window.arrivalFrame);
+ assert.notDeepEqual(arrival.position,arrival.target);
  await page.screenshot({path:output+'/swarm-hq-recruiting.png',fullPage:true});
+ await page.getByRole('button',{name:'继续动态',exact:true}).click();
  await push();assert.equal(await page.locator('#officeStage').getAttribute('data-recruitment-count'),'1');
  await page.waitForFunction(()=>document.querySelector('#officeStage').dataset.hiredCount==='1',null,{timeout:60000});
  const target=(await audit()).participants.new.target;
  // Task completion is a reusable colleague; dismissal is a separate decision.
  state.members.find(m=>m.id==='new').status='completed';await push();
  assert.equal(await page.locator('#officeStage').getAttribute('data-dismissal-count'),'0');
- await page.getByRole('button',{name:'暂停动画',exact:true}).click();
+ await page.locator('#officePause[aria-pressed="false"]').click();
  state.members.find(m=>m.id==='new').employment='dismissed';await push();
  assert.equal(await page.locator('#officeStage').getAttribute('data-departing-count'),'1');
  assert.equal(await page.locator('#sideMembers').getByText('new',{exact:true}).count(),0);

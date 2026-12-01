@@ -9,7 +9,9 @@ import re
 import sqlite3
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
+from bisect import bisect_left
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +33,8 @@ def sibling(name):
 
 
 accounting = sibling('swarm_batch')
-Bus = sibling('swarm_bus').Bus
+bus_module = sibling('swarm_bus')
+Bus = bus_module.Bus
 
 
 def make_bus(workspace, thread_id):
@@ -72,12 +75,35 @@ def metadata(path):
         return None
 
 
-def visible_text(content):
+# Redact recognizable credentials consistently in public message and task text.
+AUTH_HEADER = re.compile(r"""(?i)(\bauthorization\b["']?\s*[:=]\s*["']?(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+""")
+CREDENTIAL_FIELD = re.compile(
+    r"""(?ix)(\b(?:api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|password)\b["']?\s*[:=]\s*)"""
+    r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}&]+)""")
+PRIVATE_KEY = re.compile(r'-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|\Z)', re.S)
+
+
+def public_text(value):
+    value = PRIVATE_KEY.sub('[已遮盖]', value)
+    value = AUTH_HEADER.sub(r'\1[已遮盖]', value)
+    return CREDENTIAL_FIELD.sub(r'\1[已遮盖]', value)
+
+
+def visible_text(content, role='assistant'):
     """Never inspect reasoning, developer context or encrypted content."""
     if not isinstance(content, list):
         return ''
-    return '\n'.join(str(item.get('text', '')) for item in content
-                     if isinstance(item, dict) and item.get('type') in ('output_text', 'input_text'))[:5000]
+    parts = []
+    for item in content:
+        if not isinstance(item, dict) or item.get('type') not in ('output_text', 'input_text'):
+            continue
+        value = item.get('text')
+        if not isinstance(value, str):
+            continue
+        if role == 'user' and re.match(r'^\s*<(?:environment_context|skill|subagent_notification|permissions.instructions|send_user_message_question_reply|system.reminder|app.context)\b', value, re.I):
+            continue
+        parts.append(value)
+    return '\n'.join(parts)
 
 
 def assign_stages(members, annotations):
@@ -110,6 +136,9 @@ def assign_stages(members, annotations):
         member['employment'] = 'dismissed' if not member['isRoot'] and isinstance(note, dict) and note.get('employment') == 'dismissed' else 'employed'
         if member['isRoot']:
             continue
+        task_id = note.get('taskId') if isinstance(note, dict) else None
+        if isinstance(task_id, str) and task_id.strip() and len(task_id.splitlines()) == 1:
+            member['taskId'] = task_id.strip()
         role_label = note.get('roleLabel') if isinstance(note, dict) else None
         role_label = role_label.strip() if isinstance(role_label, str) else ''
         if 1 <= len(role_label) <= 40 and len(role_label.splitlines()) == 1:
@@ -144,6 +173,7 @@ class Session:
                            cachedInputTokens=0, outputTokens=0, turns=0, brief='',
                            isRoot=not bool(meta['parent']), parentId=meta['parent'])
         self.posts, self.pending = [], {}
+        self.dialogue = deque(maxlen=500)
         self.baseline = dict.fromkeys(COUNTERS, 0)
         self.latest = None
         self.responses = {}
@@ -153,11 +183,21 @@ class Session:
         self.usage_revision = 0
         self.window_activity = timestamp(meta['at']) >= since
 
+    def record_dialogue(self, post, text, speaker='member'):
+        limit = 32000
+        text = public_text(text)
+        self.dialogue.append({**post, 'speaker': speaker, 'text': text[:limit],
+                              'truncated': len(text) > limit})
+        self.member['conversationRevision'] = self.offset
+
     def post(self, row, kind, text, targets=(), encrypted=False):
-        self.posts.append(dict(id=f"{self.meta['id']}:{self.offset}:{len(self.posts)}", at=row.get('timestamp', ''),
-                               **{'from': self.meta['id']}, to=list(targets), kind=kind,
-                               text=text[:5000], encrypted=encrypted))
+        post = dict(id=f"{self.meta['id']}:{self.offset}:{len(self.posts)}", at=row.get('timestamp', ''),
+                    **{'from': self.meta['id']}, to=list(targets), kind=kind,
+                    text=public_text(text)[:5000], encrypted=encrypted)
+        self.posts.append(post)
         self.posts = self.posts[-500:]
+        if kind in ('message', 'assignment', 'result'):
+            self.record_dialogue(post, '' if encrypted else text)
 
     def read(self):
         try:
@@ -231,7 +271,7 @@ class Session:
             self.member['lastActiveAt'] = row['timestamp']
             self.post(row, 'status', self.member['currentTask'])
         elif outer == 'response_item' and kind in ('function_call', 'custom_tool_call'):
-            name = payload.get('name', 'tool')
+            name = str(payload.get('name') or 'tool').rsplit('.', 1)[-1]
             try:
                 args = json.loads(payload.get('arguments', '{}'))
             except (ValueError, TypeError):
@@ -245,23 +285,30 @@ class Session:
             text, targets, encrypted = labels.get(name, '运行工具：' + str(name)), [], False
             if name == 'spawn_agent' and args.get('task_name'):
                 targets = [self.meta['path'] + '/' + str(args['task_name'])]
-                text += ' · ' + str(args['task_name'])
+                message = args.get('message')
+                encrypted = isinstance(message, str) and message.startswith('gAAAAA')
+                text = (text + ' · ' + str(args['task_name'])) if encrypted or not isinstance(message, str) else message
             elif name in ('send_message', 'followup_task'):
                 target = str(args.get('target', ''))
-                targets = [target if target.startswith('/') else self.meta['path'] + '/' + target] if target else []
+                targets = [target] if target else []
                 message = args.get('message', '')
                 encrypted = isinstance(message, str) and message.startswith('gAAAAA')
                 text = (text + ' · 正文未向本地看板开放') if encrypted else str(message or text)
             self.member['status'] = 'waiting' if name == 'wait_agent' else 'working'
-            self.member['currentTask'] = text[:150]
+            self.member['currentTask'] = public_text(text)[:150]
             self.member['lastActiveAt'] = row['timestamp']
             self.post(row, 'assignment' if name == 'spawn_agent' else ('message' if name in ('send_message', 'followup_task') else 'tool'), text, targets, encrypted)
         elif outer == 'response_item' and kind in ('function_call_output', 'custom_tool_call_output'):
             if payload.get('call_id') in self.pending:
                 del self.pending[payload['call_id']]
                 self.member['status'] = 'working'
+        elif outer == 'response_item' and kind == 'message' and payload.get('role') == 'user':
+            text = visible_text(payload.get('content'), 'user')
+            if text:
+                self.record_dialogue({'id': f"{self.meta['id']}:{self.offset}:user", 'at': row['timestamp'],
+                                      'from': 'human', 'to': [self.meta['id']], 'kind': 'message'}, text, 'user')
         elif outer == 'response_item' and kind == 'message' and payload.get('role') == 'assistant':
-            if payload.get('phase') in ('analysis', 'justify'):
+            if payload.get('phase') not in (None, 'commentary', 'final', 'final_answer'):
                 return
             text = visible_text(payload.get('content'))
             if text:
@@ -313,7 +360,8 @@ class Board:
         """Compact snapshot for coordinators: no posts, edges or per-member usage detail."""
         with self.condition:
             state = self.state
-        keys = ('id', 'name', 'nickname', 'roleLabel', 'path', 'status', 'employment', 'stageId', 'stageTitle', 'isRoot', 'parentId')
+        keys = ('id', 'name', 'nickname', 'roleLabel', 'path', 'status', 'employment', 'stageId', 'stageTitle',
+                'taskId', 'isRoot', 'parentId')
         shared = state.get('sharedBoard') or {}
         return {'version': state.get('version'), 'runId': state.get('runId'), 'since': state.get('since'), 'updatedAt': state.get('updatedAt'),
                 'members': [{key: member.get(key) for key in keys} for member in state.get('members', [])],
@@ -321,6 +369,40 @@ class Board:
                 'sharedBoard': {'enabled': shared.get('enabled'), 'pending': shared.get('pending'), 'membersFile': shared.get('membersFile'),
                                 'bridge': (shared.get('bridge') or {}).get('status')},
                 'warnings': state.get('warnings', [])}
+
+    def resolve_post(self, item, aliases):
+        post = dict(item)
+        session = self.sessions.get(post['from'])
+        path = session.meta['path'] if session else ''
+        post['to'] = [aliases.get(target, aliases.get(f'{path}/{target}', target)) for target in item['to']]
+        return post
+
+    def conversation_page(self, member_id, before=None, limit=40):
+        """Only public turns and directed handoffs in the current dashboard window."""
+        with self.refresh_lock:
+            active = {m['id'] for m in self.state.get('members', [])}
+            if member_id not in active:
+                raise KeyError(member_id)
+            aliases = {self.sessions[i].meta['path']: i for i in active}
+            aliases.update({i: i for i in active})
+            rows = []
+            for ident in active:
+                for item in self.sessions[ident].dialogue:
+                    row = self.resolve_post(item, aliases)
+                    if ident == member_id or member_id in row['to']:
+                        rows.append(row)
+            for item in self.state.get('posts', []):
+                if item['kind'] != 'submission' or timestamp(item['at']) < self.since:
+                    continue
+                recipients = list(dict.fromkeys([*item['to'], *item.get('delivery', {})]))
+                if item['from'] == member_id or member_id in recipients:
+                    row = {k: item[k] for k in ('id','at','from','kind','text')}
+                    rows.append({**row, 'to': recipients})
+            rows.sort(key=lambda row: (timestamp(row['at']), row['id']), reverse=True)
+            start = next((n + 1 for n, row in enumerate(rows) if row['id'] == before), len(rows)) if before else 0
+            page = rows[start:start + limit]
+            return {'member': member_id, 'messages': page,
+                    'next': page[-1]['id'] if page and start + len(page) < len(rows) else None}
 
     def discover(self):
         for path in self.sessions_dir.glob('*/*/*/*.jsonl'):
@@ -398,14 +480,14 @@ class Board:
         # Optional coordinator-written, bounded public briefs; never infer encrypted task text.
         annotations = self.annotations()
         members = []
+        host = self.host_usage()
         active = {self.thread_id}
         for ident, session in self.sessions.items():
-            if session.window_activity:
+            if session.window_activity or (host and any(host['counts'].get(ident, {}).values())):
                 while ident in self.sessions and ident not in active:
                     active.add(ident)
                     ident = self.sessions[ident].meta['parent']
         counts = self.authoritative_counts()
-        host = self.host_usage()
         for ident in active:
             session = self.sessions[ident]
             member = dict(session.member)
@@ -423,16 +505,17 @@ class Board:
             members.append(member)
         members.sort(key=lambda member: (not member['isRoot'], member['startedAt'], member['name']))
         stages = assign_stages(members, annotations)
+        for member in members:
+            for field in ('currentTask', 'brief'):
+                member[field] = public_text(member[field])
         aliases = {session.meta['path']: session.meta['id'] for session in self.sessions.values()}
         aliases.update({member['id']: member['id'] for member in members})
         posts = []
         for session in self.sessions.values():
             for item in session.posts:
-                post = dict(item)
-                post['to'] = [aliases.get(target, target) for target in post['to']]
-                posts.append(post)
+                posts.append(self.resolve_post(item, aliases))
         shared_events = self.bus.events(limit=200) if self.bus else []
-        posts.extend(shared_events)
+        posts.extend({**item, 'text': public_text(item['text'])} for item in shared_events)
         posts.sort(key=lambda post: (timestamp(post['at']), post['id']))
         edges = {}
         for post in posts:
@@ -539,7 +622,8 @@ class ZCodeUsage:
                COALESCE(SUM(m.input_tokens), 0), COALESCE(SUM(m.cache_read_input_tokens), 0),
                COALESCE(SUM(m.output_tokens), 0)
         FROM tree t LEFT JOIN model_usage m
-             ON m.session_id = t.id AND m.status = 'completed' AND (m.started_at IS NULL OR m.started_at >= ?)
+             ON m.session_id = t.id AND m.status = 'completed' AND (m.started_at >= ? OR (m.started_at IS NULL AND ? = 0))
+             AND (? IS NULL OR m.started_at < ?)
         GROUP BY t.id'''
 
     def __init__(self, session_id, workspace, db=None):
@@ -570,17 +654,66 @@ class ZCodeUsage:
             return 'mismatch'
         return 'ok'
 
-    def read(self, since_ms):
+    def read(self, since_ms, until_ms=None):
         """(session, parent, title, calls, input, cached, output) for the session and every descendant; empty unless it is one of this workspace."""
         return [(row[0], row[1], row[2], *(int(value) for value in row[3:]))
-                for row in self.query(self.SESSION_USAGE, (self.session_id, self.folder, self.folder, since_ms))]
+                for row in self.query(self.SESSION_USAGE, (self.session_id, self.folder, self.folder,
+                                                          since_ms, since_ms, until_ms, until_ms))]
 
 
 class EventSession(Session):
     """A member fed by the host-neutral event feed instead of a Codex session log."""
 
+    def __init__(self, meta, since):
+        super().__init__(meta, since)
+        self.prior_usage = {}
+        self.usage_window = {}
+        self.usage_increases = {}
+        self.event_grade = None
+        self.estimated_window = False
+        self.estimated_prior = {}
+        self.before_window = timestamp(meta['at']) < since
+
+    def record_usage(self, row, stamp, in_window):
+        incomplete, estimated = False, self.estimated_window
+        for target, field in (('inputTokens', 'input'), ('cachedInputTokens', 'cached'),
+                              ('outputTokens', 'output'), ('turns', 'turns')):
+            value = row.get(field)
+            if type(value) is int and value >= 0:
+                if in_window:
+                    samples = self.usage_window.setdefault(field, [])
+                    entry = (stamp, self.offset, value)
+                    position = bisect_left(samples, entry)
+                    prior = samples[position - 1][2] if position else None
+                    following = samples[position][2] if position < len(samples) else None
+                    gain = self.usage_increases.get(field, 0) + counter_gain(prior, value)
+                    if following is not None:
+                        gain += counter_gain(value, following) - counter_gain(prior, following)
+                    self.usage_increases[field] = gain
+                    samples.insert(position, entry)
+                    self.event_grade = 'responses' if row.get('source') == 'provider' else 'estimate'
+                    self.estimated_window |= self.event_grade == 'estimate'
+                elif stamp >= self.prior_usage.get(field, (float('-inf'), 0))[0]:
+                    self.prior_usage[field] = (stamp, value)
+                    self.estimated_prior[field] = row.get('source') != 'provider'
+            samples = self.usage_window.get(field)
+            if not samples:
+                continue
+            previous = self.prior_usage.get(field, (None, None if self.before_window else 0))[1]
+            incomplete |= previous is None
+            estimated |= self.estimated_prior.get(field, False)
+            self.member[target] = self.usage_increases[field] + counter_gain(previous, samples[0][2])
+        if self.event_grade:
+            self.usage_source = 'incomplete' if incomplete else 'estimate' if estimated or self.estimated_window else 'responses'
+
     def read(self):
         pass
+
+
+def counter_gain(previous, current):
+    if previous is None:
+        return 0
+    return current - previous if current >= previous else current  # Host counter reset.
 
 
 class EventBoard(Board):
@@ -590,12 +723,23 @@ class EventBoard(Board):
     """
     source_label = '宿主事件流'
 
-    def __init__(self, events_file, thread_id, since=None, workspace=None, zcode_usage=None, notes=()):
+    def __init__(self, events_file, thread_id, since=None, workspace=None, zcode_usage=None, notes=(), event_run=None):
         super().__init__(Path(events_file).parent, thread_id, since, workspace)
         self.events_file = Path(events_file)
         self.event_offset = 0
         self.since = timestamp(since) if since else 0
         self.zcode_usage, self.host_state, self.notes = zcode_usage, None, list(notes)
+        self.requested_run = event_run
+        self.event_run = event_run
+        self.declarations = {}
+        self.run_starts = {}
+        self.run_ends = {}
+        self.foreign_root = False
+        self.file_id = None
+        self.file_tail = b''
+        self.seen_file_at = now()
+        self.arrival_windows = []
+        self.event_warnings = set()
 
     def _ensure(self, ident, parent, row, at):
         session = self.sessions.get(ident)
@@ -614,80 +758,204 @@ class EventBoard(Board):
         self.sessions[ident] = session
         return session
 
+    def _rows(self, stream, start, end):
+        stream.seek(start)
+        while stream.tell() < end:
+            line = stream.readline(end - stream.tell())
+            if not line or not line.endswith(b'\n'):
+                break
+            offset = stream.tell()
+            try:
+                row = json.loads(line)
+            except (ValueError, UnicodeError):
+                row = None
+            yield offset, row if isinstance(row, dict) else {}
+
+    def _register(self, row):
+        ident = row.get('id')
+        if not isinstance(ident, str) or not ident:
+            return False
+        root, run = row.get('rootId'), row.get('runId')
+        if any(value is not None and (not isinstance(value, str) or not value) for value in (root, run)):
+            return False
+        if root and root != self.thread_id:
+            changed = not self.foreign_root
+            self.foreign_root = True
+            return changed
+        changed = False
+        if run and (root == self.thread_id or ident == self.thread_id or row.get('parent') == self.thread_id):
+            at = timestamp(row.get('ts') or self.seen_file_at)
+            self.run_ends[run] = max(at, self.run_ends.get(run, at))
+            if run not in self.run_starts or at < self.run_starts[run]:
+                self.run_starts[run] = at
+                changed = True
+        if row.get('type') != 'member':
+            return changed
+        parent = row.get('parent')
+        if parent is not None and not isinstance(parent, str):
+            return changed
+        if not parent and ident != self.thread_id:
+            if root:
+                parent = root
+            elif row.get('role') in ('worker', 'verifier'):
+                parent = 'root'
+        key = (run, ident, parent or None)
+        if key not in self.declarations:
+            self.declarations[key] = row
+            return True
+        return changed
+
+    def _select_tree(self):
+        self.sessions.clear()
+        self.event_warnings.clear()
+        if not self.event_run and self.run_starts:
+            cutoff = timestamp(self.explicit_since) if self.explicit_since else float('inf')
+            started = [key for key, at in self.run_starts.items() if at <= cutoff]
+            self.event_run = (max(started, key=self.run_starts.get) if started
+                              else min(self.run_starts, key=self.run_starts.get))
+        # A named run already scopes its counters. Explicit windows inside it still use a prior baseline.
+        declarations = {}
+        parents = {}
+        for (run, ident, parent), row in self.declarations.items():
+            if run == self.event_run:
+                parents.setdefault(ident, set()).add(parent)
+                declarations.setdefault(ident, row)
+        root_row = declarations.get(self.thread_id, {})
+        self._ensure(self.thread_id, None, root_row, root_row.get('ts') or self.seen_file_at)
+        self.sessions[self.thread_id].window_activity = False
+        self.claimed = set(parents)
+        self.legacy_orphans = (not self.event_run and self.thread_id == 'root' and not self.foreign_root
+                               and all(ident == self.thread_id or None not in options for ident, options in parents.items()))
+        children = {}
+        for ident, options in parents.items():
+            if len(options) == 1:
+                children.setdefault(next(iter(options)), []).append(ident)
+            else:
+                self.event_warnings.add('部分旧事件的成员 ID 对应多个父节点，未归入当前树；请显式标明 rootId 和 runId。')
+        pending = [self.thread_id]
+        while pending:
+            parent = pending.pop()
+            for ident in children.get(parent, []):
+                if ident not in self.sessions:
+                    row = declarations[ident]
+                    self._ensure(ident, parent, row, row.get('ts') or self.seen_file_at).window_activity = False
+                    pending.append(ident)
+
     def discover(self):
         try:
-            size = self.events_file.stat().st_size
+            stream = self.events_file.open('rb')
         except OSError:
-            size = 0
-        if size < self.event_offset:
-            self.sessions.clear()
-            self.event_offset = 0
-        if self.thread_id not in self.sessions:
-            self._ensure(self.thread_id, None, {'name': 'root'}, now())
-        try:
-            with self.events_file.open('rb') as stream:
-                stream.seek(self.event_offset)
-                while True:
-                    line = stream.readline()
-                    if not line or not line.endswith(b'\n'):
-                        break
-                    self.event_offset = stream.tell()
-                    try:
-                        self.apply_event(json.loads(line))
-                    except (ValueError, TypeError, KeyError, AttributeError):
-                        continue
-        except OSError:
-            pass
-
-    def apply_event(self, row):
-        kind, ident = row.get('type'), str(row.get('id') or '')
-        if not ident or not isinstance(kind, str):
+            if self.file_id or not self.sessions:
+                self._reset_file()
+                self._select_tree()
             return
-        at = row.get('ts') if isinstance(row.get('ts'), str) else now()
+        with stream:
+            stat = os.fstat(stream.fileno())
+            identity = (stat.st_dev, stat.st_ino)
+            stream.seek(max(0, self.event_offset - len(self.file_tail)))
+            if (self.file_id != identity or stat.st_size < self.event_offset
+                    or stream.read(len(self.file_tail)) != self.file_tail):
+                self._reset_file()
+            self.file_id = identity
+            start, end = self.event_offset, self.event_offset
+            changed = not self.sessions
+            observed, needs_time = now(), False
+            for end, row in self._rows(stream, start, stat.st_size):
+                if row and not isinstance(row.get('ts'), str):
+                    row['ts'], needs_time = observed, True
+                if self._register(row):
+                    changed = True
+            if needs_time:
+                self.arrival_windows.append((end, observed))
+            if changed:
+                self._select_tree()
+                start = 0
+            for offset, row in self._rows(stream, start, end):
+                try:
+                    if row and not isinstance(row.get('ts'), str):
+                        row['ts'] = self.arrival_windows[bisect_left(self.arrival_windows, (offset,))][1]
+                    self.apply_event(row, offset)
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
+            self.event_offset = end
+            stream.seek(max(0, end - 64))
+            self.file_tail = stream.read(min(end, 64))
+
+    def _reset_file(self):
+        self.sessions.clear()
+        self.declarations.clear()
+        self.run_starts.clear()
+        self.run_ends.clear()
+        self.arrival_windows.clear()
+        self.foreign_root = False
+        self.file_id, self.file_tail, self.event_offset = None, b'', 0
+        self.event_run = self.requested_run
+        self.host_state = None
+
+    def apply_event(self, row, offset):
+        kind, ident = row.get('type'), row.get('id')
+        if (not isinstance(ident, str) or not ident or kind not in ('member', 'message', 'status', 'usage')
+                or row.get('rootId') not in (None, self.thread_id) or row.get('runId') != self.event_run):
+            return
+        at = row.get('ts') if isinstance(row.get('ts'), str) else self.seen_file_at
+        stamp = timestamp(at)
+        session = self.sessions.get(ident)
+        if session is None:
+            if ident in self.claimed or not (row.get('rootId') == self.thread_id or self.legacy_orphans):
+                if ident not in self.claimed:
+                    self.event_warnings.add('部分事件缺少当前根的成员归属，未计入；请登记父节点或显式标明 rootId。')
+                return
+            session = self._ensure(ident, self.thread_id, {'name': ident}, at)
+        session.offset = offset
+        in_window = stamp >= self.since
+        if not in_window and not session.before_window:
+            session.before_window = True
+            if kind != 'usage' and session.usage_window:
+                session.record_usage({}, stamp, False)
+        if kind == 'usage':
+            session.record_usage(row, stamp, in_window)
+        if not in_window and kind != 'member':
+            return
+        session.window_activity |= in_window
+        member = session.member
         if kind == 'member':
-            parent = None if ident == self.thread_id else str(row.get('parent') or self.thread_id)
-            session = self._ensure(ident, parent, row, at)
-            member = session.member
             for key, limit in (('name', 60), ('nickname', 40), ('role', 20), ('model', 80), ('effort', 20)):
                 if isinstance(row.get(key), str) and row[key]:
                     member[key] = row[key][:limit]
             if isinstance(row.get('brief'), str):
                 member['brief'] = row['brief'][:500]
-            session.window_activity = True
-            return
-        session = self.sessions.get(ident) or self._ensure(ident, None if ident == self.thread_id else self.thread_id, {'name': ident}, at)
-        session.window_activity, session.offset = True, self.event_offset
-        member, stamp = session.member, {'timestamp': at}
-        if kind == 'status' and row.get('status') in STATUS_TEXT:
+        elif kind == 'status' and row.get('status') in STATUS_TEXT:
             member['status'] = row['status']
             member['currentTask'] = str(row.get('task') or STATUS_TEXT[row['status']])[:150]
             member['lastActiveAt'] = at
-            session.post(stamp, 'status', member['currentTask'])
+            session.post({'timestamp': at}, 'status', member['currentTask'])
         elif kind == 'message':
             targets = [str(item) for item in row['to']] if isinstance(row.get('to'), list) else []
             post_kind = row.get('kind') if row.get('kind') in POST_KINDS else 'message'
-            session.post(stamp, post_kind, str(row.get('text') or '')[:5000], targets)
+            session.post({'timestamp': at}, post_kind, str(row.get('text') or '')[:5000], targets)
             member['lastActiveAt'] = at
-        elif kind == 'usage':
-            changed = False
-            for key, source in (('inputTokens', 'input'), ('cachedInputTokens', 'cached'), ('outputTokens', 'output'), ('turns', 'turns')):
-                if isinstance(row.get(source), int) and row[source] >= 0:
-                    member[key] = row[source]
-                    changed = True
-            if changed:
-                # provider = reported by the model API; anything else is an estimate and is flagged on the board
-                session.usage_source = 'responses' if row.get('source') == 'provider' else 'estimate'
 
     def host_usage(self):
         usage = self.zcode_usage
         if usage is None:
-            return None
+            return {'source': 'events', 'counts': {}, 'notes': sorted(self.event_warnings)} if self.event_warnings else None
+        since, until = self.since, None
+        if self.event_run:
+            start = self.run_starts.get(self.event_run)
+            if start is None or any(other != self.event_run and other_start <= self.run_ends[self.event_run]
+                                    and self.run_ends[other] >= start for other, other_start in self.run_starts.items()):
+                return {'source': 'events', 'counts': {}, 'notes': self.notes + sorted(self.event_warnings) +
+                        ['当前运行缺少可区分的 ZCode 时间范围，使用该运行的用量事件。']}
+            since = max(since, start)
+            next_start = min((at for at in self.run_starts.values() if at > start), default=None)
+            until = int(next_start * 1000) if next_start is not None else None
         try:
-            rows = usage.read(int(self.since * 1000))
+            rows = usage.read(int(since * 1000), until)
         except sqlite3.Error:
             # Keep the last good counters and say so; the next refresh reads again.
             lagged = 'ZCode 用量记录暂时读不到，所示用量可能滞后。'
-            return {**(self.host_state or {'source': 'zcode', 'counts': {}}), 'notes': self.notes + [lagged]}
+            cached = self.host_state if getattr(self, 'host_window', None) == (since, until) else None
+            return {**(cached or {'source': 'zcode', 'counts': {}}), 'notes': self.notes + [lagged]}
         aliases = {}
         for ident, session in self.sessions.items():
             for alias in (ident, session.member['name'], session.member['nickname'], session.meta['path'].rsplit('/', 1)[-1]):
@@ -718,13 +986,14 @@ class EventBoard(Board):
                 entry['outputTokens'] + output, entry['turns'] + calls)
             if calls and session_id not in declared and owner_of[session_id] == self.thread_id:
                 helpers[0], helpers[1], helpers[2] = helpers[0] + 1, helpers[1] + calls, helpers[2] + input_tokens + output
-        notes = list(self.notes)
+        notes = list(self.notes) + sorted(self.event_warnings)
         if not rows:
             notes.append('未读取 ZCode 用量：该 ZCode 会话不属于本工作区或没有记录；需要时用 --zcode-session 指定会话。')
         if helpers[0]:
             notes.append(f"协调者派生的 {helpers[0]} 个子会话未对应到成员（{helpers[1]} 次请求，{helpers[2]} token），用量已计入主控。")
         self.host_state = {'source': 'zcode', 'notes': notes,
                            'counts': {ident: value for ident, value in counts.items() if ident in self.sessions}}
+        self.host_window = (since, until)
         return self.host_state
 
 
@@ -794,6 +1063,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_error(503, 'Dashboard asset is not ready')
                 return
             self.send_headers(200, 'text/html; charset=utf-8', len(body))
+            self.wfile.write(body)
+        elif route == '/api/conversation':
+            params = parse_qs(urlsplit(self.path).query)
+            try:
+                limit = int(params.get('limit', ['40'])[0])
+                if not 1 <= limit <= 100:
+                    raise ValueError()
+                data = self.server.board.conversation_page(params.get('member', [''])[0],
+                                                          params.get('before', [None])[0], limit)
+            except ValueError:
+                self.send_error(400, 'Invalid page size')
+                return
+            except KeyError:
+                self.send_error(404, 'Unknown member')
+                return
+            body = json.dumps(data, ensure_ascii=False).encode()
+            self.send_headers(200, 'application/json; charset=utf-8', len(body))
             self.wfile.write(body)
         elif route == '/api/state':
             if parse_qs(urlsplit(self.path).query).get('brief') == ['1']:
@@ -873,7 +1159,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except (ValueError, TypeError, OSError) as exc:
             body = json.dumps({'error': str(exc)}, ensure_ascii=False).encode()
-            self.send_headers(400, 'application/json; charset=utf-8', len(body))
+            self.send_headers(409 if isinstance(exc, bus_module.SubmissionConflict) else 400, 'application/json; charset=utf-8', len(body))
             self.wfile.write(body)
 
     def do_PUT(self):
@@ -938,6 +1224,7 @@ def main():
     parser.add_argument('--source', choices=['codex', 'events'], default='codex',
                         help='codex: read Codex session logs; events: read the host-neutral events.jsonl')
     parser.add_argument('--events-file', help='events source: path of events.jsonl (default <workspace>/work/swarm/events.jsonl)')
+    parser.add_argument('--event-run', '--run-id', help='events source: select one runId of the requested root')
     parser.add_argument('--zcode-session', help='events source: ZCode session whose recorded usage fills the token counters '
                         '(default: $ZCODE_SESSION_ID when it was opened in this workspace)')
     parser.add_argument('--usage', choices=['zcode', 'events'], default='zcode',
@@ -974,7 +1261,7 @@ def main():
                     # Not this workspace's session: usage events stay the only source, and the board says why.
                     notes, usage = ['未读取 ZCode 用量：' + usage.problem + '；需要时用 --zcode-session 指定会话。'], None
                 # 'unavailable' keeps the binding and reads again on every refresh until the records open.
-        board = EventBoard(events_file, args.thread_id, args.since, args.workspace, usage, notes)
+        board = EventBoard(events_file, args.thread_id, args.since, args.workspace, usage, notes, args.event_run)
     else:
         if not args.thread_id:
             candidates = [metadata(path) for path in Path(args.sessions_dir).glob('*/*/*/*.jsonl')]

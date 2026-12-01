@@ -16,16 +16,29 @@ const fixture = revision => ({revision, members: [member('root', 'waiting'), mem
   let fetches = 0, served = fixture(1);
   await page.addInitScript(() => {
     window.__listeners = {};
-    window.EventSource = class { addEventListener(name, fn) { (window.__listeners[name] ||= []).push(fn); } };
+    window.EventSource = class {
+      constructor() { queueMicrotask(() => this.onopen?.()); }
+      addEventListener(name, fn) { (window.__listeners[name] ||= []).push(fn); }
+    };
     window.__emit = (name, data) => (window.__listeners[name] || []).forEach(fn => fn({data: JSON.stringify(data)}));
   });
   await page.route('**/api/state', route => { fetches++; route.fulfill({json: served}); });
+  const conversationCalls = [];
+  await page.route('**/api/conversation?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const older = params.get('before');
+    conversationCalls.push(params.get('member'));
+    const message = (id,at,text) => ({id,at,text,from:'alice',to:[],kind:'message'});
+    route.fulfill({json:{member:'alice', messages:older ? [message('older','2025-12-31T00:00:00Z','旧消息')] : [
+      message('a','2026-01-01T00:00:00.000920Z','本轮真实的成员正文'),
+      message('z','2026-01-01T00:00:00.000011Z','毫秒内的上一条消息')], next:older ? null : 'z'}});
+  });
   await page.goto(pageURL('audit=0'));
   await page.waitForFunction(() => window.swarmBoardState && window.swarmBoardState.revision === 1);
   assert.equal(fetches, 1);
   const workingName = page.locator('.office-person-label[data-full-name="api-author"][data-busy="true"] strong');
   await workingName.waitFor({state: 'attached'});
-  assert.equal(await workingName.textContent(), 'api-author');
+  assert.equal(await workingName.textContent(), 'api-au');
   await page.locator('#sharedTarget').evaluate(select => { select.value = 'alice'; });
 
   // A delta updates alice's status and role label without replacing her identity or refetching.
@@ -44,6 +57,15 @@ const fixture = revision => ({revision, members: [member('root', 'waiting'), mem
   assert.equal(await page.locator('#sharedTarget').inputValue(), 'alice');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('swarm-select-member', {detail: {id: 'alice'}})));
   assert.equal(await page.locator('#officeDetail h3').textContent(), '接口实现');
+  assert.equal(await page.locator('#memberDrawer').isVisible(), true);
+  await page.getByText('本轮真实的成员正文').waitFor();
+  assert.deepEqual(conversationCalls, ['alice']);
+  await page.getByRole('button', {name:'加载更早的消息'}).click();
+  await page.getByText('旧消息',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('#memberMessages article p').allTextContents(),
+    ['本轮真实的成员正文','毫秒内的上一条消息','旧消息']);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#memberDrawer').isVisible(), false);
   await page.locator('[data-tab="board"]').click();
   assert.deepEqual(await page.locator('.post-name').allTextContents(), ['接口实现', '接口实现']);
   await page.locator('[data-tab="members"]').click();
@@ -70,6 +92,25 @@ const fixture = revision => ({revision, members: [member('root', 'waiting'), mem
   await page.evaluate(data => window.__emit('state', data), sameRole);
   assert.equal(await page.locator('#sharedTarget option[value="alice"]').textContent(), '@接口实现（/root/alice）');
   assert.equal(await page.locator('#sharedTarget option[value="bob"]').textContent(), '@接口实现（/root/bob）');
+  await page.locator('[data-tab="board"]').click();
+  const attempts = [];
+  await page.route('**/api/board/messages', async route => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length < 3) return route.abort();
+    await route.fulfill({json:{event:{to:['bob']}}});
+  });
+  await page.locator('#sharedText').fill('交接');
+  await page.locator('#sharedTarget').selectOption('alice');
+  for (let i=0;i<2;i++) {
+    await page.locator('#sharedSubmit').click();
+    await page.waitForFunction(() => !document.querySelector('#sharedSubmit').disabled);
+  }
+  await page.locator('#sharedTarget').selectOption('bob');
+  await page.locator('#sharedSubmit').click();
+  await page.waitForFunction(() => !document.querySelector('#sharedText').value);
+  assert.equal(attempts[0].clientId,attempts[1].clientId);
+  assert.notEqual(attempts[1].clientId,attempts[2].clientId);
+  assert.deepEqual(attempts.map(a=>a.mentions),[['alice'],['alice'],['bob']]);
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('Delta push browser checks passed');
