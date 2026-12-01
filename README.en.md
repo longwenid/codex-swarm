@@ -6,7 +6,7 @@ A host-agnostic skill for coordinating subagents on work that benefits from clea
 
 Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.7.2 · 2026-12-01.** The default README is in Simplified Chinese. Swarm HQ uses the same role label for each subagent on badges, member lists, messages, and mentions. [Release notes](docs/releases/v1.7.2.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.7.3 · 2026-12-01.** Plans isolate task materials, interrupted handoffs recover, and authors can revise settled work. Scoped reads, incremental reviews, and compact heading indexes reduce repeated input. [Release notes](docs/releases/v1.7.3.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
