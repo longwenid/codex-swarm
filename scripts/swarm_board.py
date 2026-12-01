@@ -7,6 +7,8 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -368,7 +370,8 @@ class Board:
                 'stages': state.get('stages', []), 'totals': state.get('totals', {}),
                 'sharedBoard': {'enabled': shared.get('enabled'), 'pending': shared.get('pending'), 'membersFile': shared.get('membersFile'),
                                 'bridge': (shared.get('bridge') or {}).get('status')},
-                'warnings': state.get('warnings', [])}
+                'warnings': state.get('warnings', []),
+                **({'startup': state['startup']} if 'startup' in state else {})}
 
     def resolve_post(self, item, aliases):
         post = dict(item)
@@ -539,7 +542,10 @@ class Board:
         bridge = {'status': 'offline', 'mode': 'host-cell', 'message': '唤醒桥离线；提及保存在队列，尚未派发。'}
         if self.bus:
             roster = [{key: member.get(key) for key in ('id', 'name', 'nickname', 'path', 'parentId')} for member in members if member['employment'] == 'employed']
-            self.bus.update_roster(roster)
+            if self.bus.dashboard_dir != self.bus.root and isinstance(self, EventBoard):
+                self.bus.update_roster(roster, self.event_run, self.run_starts.get(self.event_run))
+            else:
+                self.bus.update_roster(roster)
             heartbeat = self.bus.bridge_heartbeat()
             if heartbeat:
                 bridge = {**heartbeat, 'message': '会话唤醒桥在线；提及将提交给协调者进行原生派发。'}
@@ -550,6 +556,11 @@ class Board:
                                                'root': str(self.bus.root) if self.bus else None,
                                                'membersFile': str(self.bus.dashboard_members_file) if self.bus else None},
                      warnings=['原生加密消息仅显示元数据；共享板消息及交接文件对本团队可见。'])
+        if self.bus and self.bus.dashboard_dir != self.bus.root:
+            state['startup'] = {'scope': self.bus.dashboard_dir.name, 'pid': os.getpid(),
+                                'annotations': annotation_hash(annotations)}
+            if isinstance(self, EventBoard):
+                state['startup']['eventRun'] = self.event_run
         if host:
             state['usageSource'], state['warnings'] = host['source'], state['warnings'] + host['notes']
         if totals['usageEstimated']:
@@ -809,10 +820,19 @@ class EventBoard(Board):
         self.sessions.clear()
         self.event_warnings.clear()
         if not self.event_run and self.run_starts:
-            cutoff = timestamp(self.explicit_since) if self.explicit_since else float('inf')
-            started = [key for key, at in self.run_starts.items() if at <= cutoff]
-            self.event_run = (max(started, key=self.run_starts.get) if started
-                              else min(self.run_starts, key=self.run_starts.get))
+            managed = self.bus and self.bus.dashboard_dir != self.bus.root
+            if managed:
+                # A managed service launched before any named run belongs to the first one observed.
+                link = self.bus.dashboard_dir / 'event-run.json'
+                with self.bus._lock():
+                    self.requested_run = self.bus._read_object(link).get('runId') or next(iter(self.run_starts))
+                    self.bus._atomic(link, {'runId': self.requested_run})
+                self.event_run = self.requested_run
+            else:
+                cutoff = timestamp(self.explicit_since) if self.explicit_since else float('inf')
+                started = [key for key, at in self.run_starts.items() if at <= cutoff]
+                self.event_run = (max(started, key=self.run_starts.get) if started
+                                  else min(self.run_starts, key=self.run_starts.get))
         # A named run already scopes its counters. Explicit windows inside it still use a prior baseline.
         declarations = {}
         parents = {}
@@ -1168,7 +1188,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     do_DELETE = do_PATCH = do_PUT
 
 
-def dashboard_receipt(runtime_file, thread_id, since=None, ui_version=None):
+def dashboard_receipt(runtime_file, thread_id, since=None, ui_version=None, scope=None):
     """Check the recorded service and return a link without exposing board contents."""
     runtime = json.loads(Path(runtime_file).read_text(encoding='utf-8'))
     if not isinstance(runtime, dict) or runtime.get('threadId') != thread_id:
@@ -1196,6 +1216,11 @@ def dashboard_receipt(runtime_file, thread_id, since=None, ui_version=None):
         state = json.load(response)
         if not isinstance(state, dict) or state.get('runId') != thread_id or state.get('since') != window:
             raise ValueError('运行中的看板与记录的会话或时间范围不匹配')
+        startup = state.get('startup') or {}
+        if scope and (runtime.get('scope') != scope or startup.get('scope') != scope or
+                      not runtime.get('pid') or runtime['pid'] != startup.get('pid') or
+                      not (state.get('sharedBoard') or {}).get('enabled')):
+            raise ValueError('目标看板的启动范围或共享板写入状态不匹配')
         members, stages = state.get('members'), state.get('stages')
         if (not isinstance(members, list) or not isinstance(stages, list)
                 or not any(isinstance(member, dict) and member.get('isRoot') and member.get('id') == thread_id
@@ -1214,12 +1239,249 @@ def dashboard_receipt(runtime_file, thread_id, since=None, ui_version=None):
     address = f'http://127.0.0.1:{port}/'
     return {'url': address, 'threadId': thread_id, 'since': window,
             'members': len(members), 'stages': len(stages), 'uiVersion': served_version,
-            'link': f'[查看 Swarm 工作流看板]({address})'}
+            'link': f'[查看 Swarm 工作流看板]({address})',
+            **({'annotations': startup['annotations'], 'eventRun': startup.get('eventRun')} if scope else {})}
+
+
+def annotation_hash(data):
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True,
+                                     separators=(',', ':')).encode()).hexdigest()
+
+
+def start_window(args, workspace, thread):
+    """Bind reuse to the current root task (or the selected neutral event run)."""
+    event_starts = {}
+    if args.source == 'events':
+        events = (workspace / (args.events_file or 'work/swarm/events.jsonl')).resolve()
+        run = args.event_run
+        if events.is_file():
+            probe = EventBoard(events, thread, args.since)
+            with events.open('rb') as stream:
+                for _, row in probe._rows(stream, 0, os.fstat(stream.fileno()).st_size):
+                    probe._register(row)
+            event_starts = probe.run_starts
+            if not run and event_starts:
+                cutoff = timestamp(args.since) if args.since else float('inf')
+                ordered = sorted(event_starts, key=event_starts.get)  # stable for equal timestamps
+                started = [r for r in ordered if event_starts[r] <= cutoff]
+                run = started[-1] if started else ordered[0]
+        options = ['--events-file', str(events), '--usage', args.usage]
+        if run:
+            options += ['--event-run', run]
+        session = args.zcode_session or (os.environ.get('ZCODE_SESSION_ID') if args.usage == 'zcode' else None)
+        if args.zcode_session:
+            options += ['--zcode-session', args.zcode_session]
+        # The environment binding stays implicit so serve retains its workspace check and fallback.
+        identity = [str(events), run, args.usage, session]
+        since = args.since or '1970-01-01T00:00:00+00:00'
+    else:
+        sessions = Path(args.sessions_dir).resolve()
+        paths = list(sessions.glob('*/*/*/*.jsonl'))
+        hits = [p for p in paths if p.name.endswith(thread + '.jsonl')]
+        root = next((m for p in hits + [p for p in paths if p not in hits]
+                     if (m := metadata(p)) and m['id'] == thread), None)
+        if not root or root['parent'] or root['path'] != '/root':
+            raise ValueError('找不到指定 Codex 主会话；请核对 --thread-id 和 --sessions-dir')
+        if root['cwd'] and Path(root['cwd']).resolve() != workspace:
+            raise ValueError('指定 Codex 主会话与当前工作区不匹配')
+        since = args.since or root['at']
+        if not args.since:
+            with root['file'].open(encoding='utf-8') as stream:
+                for line in stream:
+                    if 'task_started' not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if row.get('type') == 'event_msg' and row.get('payload', {}).get('type') == 'task_started':
+                        since = row.get('timestamp') or since
+        identity = [str(sessions)]
+        options = ['--sessions-dir', str(sessions)]
+    if not since:
+        raise ValueError('无法识别本轮起点；请提供 --since')
+    window = datetime.fromisoformat(since.replace('Z', '+00:00')).astimezone(timezone.utc).isoformat()
+    return window, identity, options, event_starts
+
+
+MISSING = object()
+
+
+def merge_annotations(previous, live, planned):
+    """Apply changes to the planned defaults while preserving explicit live overrides."""
+    if live == previous:
+        return planned
+    if planned == previous or live == planned or planned is MISSING:
+        return live
+    if all(isinstance(v, dict) or v is MISSING for v in (previous, live, planned)) and live is not MISSING:
+        old = {} if previous is MISSING else previous
+        new = {} if planned is MISSING else planned
+        result = {}
+        for k in dict.fromkeys([*new, *live]):
+            v = merge_annotations(old.get(k, MISSING), live.get(k, MISSING), new.get(k, MISSING))
+            if v is not MISSING:
+                result[k] = v
+        return result if result or planned is not MISSING else MISSING
+    if isinstance(live, list) and isinstance(planned, list) and (isinstance(previous, list) or previous is MISSING):
+        old = [] if previous is MISSING else previous
+        if all(isinstance(item, dict) and isinstance(item.get('id'), str) for item in [*live, *old, *planned]):
+            def indexed(rows):
+                return {r['id']: r for r in rows}
+            return list(merge_annotations(indexed(old), indexed(live), indexed(planned)).values())
+        if all(isinstance(item, str) for item in [*live, *old, *planned]):
+            return [item for item in planned if item not in old or item in live] + [
+                item for item in live if item not in old and item not in planned]
+    return live
+
+
+def registration_plan(bus, plan_path, solo=False):
+    if not plan_path:
+        return None
+    planning = sibling('swarm_plan')
+    path = bus.workspace / plan_path
+    plan = planning.load(path)
+    errors, _, _ = planning.validate(plan, solo=solo, workspace=bus.workspace, plan_path=path)
+    if errors:
+        raise ValueError(f'计划校验失败（{len(errors)} 项）：{errors[0][:400]}')
+    return planning.run_key(plan, path, bus.workspace), planning.members_file(plan, bus.thread_id)
+
+
+def dashboard_config(bus, plan_record):
+    file = bus.dashboard_members_file
+    marker = bus.dashboard_dir / 'registration.json'
+    stored = json.loads(marker.read_text(encoding='utf-8')) if marker.exists() else {}
+    current = json.loads(file.read_text(encoding='utf-8')) if file.exists() else {}
+    if not isinstance(current, dict) or (current and current.get('threadId') != bus.thread_id):
+        raise ValueError('成员登记文件不是当前会话的有效配置')
+    if not isinstance(stored, dict):
+        raise ValueError('成员登记基线格式无效')
+    if plan_record:
+        key, template = plan_record
+        if stored.get('planKey') != key or not current:
+            current = merge_annotations(stored.get('template', {}) if current else {}, current, template)
+            bus._atomic(file, current)
+            stored = {'planKey': key, 'plannedOwners': len(template['members']), 'template': template}
+            bus._atomic(marker, stored)
+    status = ({'status': 'registered', 'plannedOwners': stored['plannedOwners']}
+              if stored and current else {'status': 'pending'})
+    return status, annotation_hash(current)
+
+
+def start_dashboard(args):
+    workspace = Path(args.workspace).resolve(strict=True)
+    thread = args.thread_id or (os.environ.get('CODEX_THREAD_ID') if args.source == 'codex' else None)
+    if not thread:
+        raise ValueError('无法确定当前主会话；请提供 --thread-id 指定实际根成员')
+    match = UI_VERSION.search(ASSET.read_bytes())
+    if not match or args.ui_version and args.ui_version != match[1].decode('ascii'):
+        raise ValueError('本安装的看板页面版本与要求不匹配')
+    version = match[1].decode('ascii')
+    def scope_key(source):
+        return annotation_hash([str(Path(__file__).resolve()), version, str(workspace), thread,
+                                args.source, source, since, args.port])[:32]
+
+    bus = make_bus(workspace, thread)
+    with bus._lock('dashboard-start.lock'):
+        since, source_key, options, event_starts = start_window(args, workspace, thread)
+        scope = scope_key(source_key)
+        if args.source == 'events' and source_key[1] and event_starts:
+            provisional = scope_key([source_key[0], None, *source_key[2:]])
+            earlier = bus.root / 'dashboards' / provisional
+            if (earlier / 'runtime.json').is_file():
+                with bus._lock():
+                    link = earlier / 'event-run.json'
+                    bound = bus._read_object(link).get('runId') or next(iter(event_starts))
+                    if bound == source_key[1]:
+                        bus._atomic(link, {'runId': bound})
+                        scope = provisional
+        bus.bind_dashboard(scope)
+        runtime = bus.dashboard_dir / 'runtime.json'
+        log = bus.dashboard_dir / 'startup.log'
+        plan_record = registration_plan(bus, args.plan, args.solo)
+        # Refresh state and page on every reuse. The persisted canonical receipt is never a readiness assertion.
+        try:
+            receipt = dashboard_receipt(runtime, thread, since, version, scope)
+        except (OSError, ValueError, HTTPException, KeyError, TypeError):
+            receipt = None
+        if receipt is None:
+            runtime.unlink(missing_ok=True)
+            cmd = [sys.executable, str(Path(__file__).resolve()), 'serve', '--workspace', str(workspace),
+                   '--source', args.source, '--thread-id', thread, '--port', str(args.port),
+                   '--runtime-file', str(runtime), '--managed-scope', scope, *options]
+            if args.source == 'codex' or args.since:
+                cmd += ['--since', since]
+            with log.open('wb') as stream:
+                detached = ({'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+                            if os.name == 'nt' else {'start_new_session': True})
+                child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, **detached)
+            deadline = time.monotonic() + 20
+            try:
+                while True:
+                    if child.poll() is not None:
+                        raise ValueError(f'看板服务启动失败，退出码 {child.returncode}，详见 {log}')
+                    if runtime.exists():
+                        receipt = dashboard_receipt(runtime, thread, since, version, scope)
+                        break
+                    if time.monotonic() >= deadline:
+                        raise ValueError(f'看板服务启动超时，详见 {log}')
+                    time.sleep(.05)
+            except BaseException:
+                if child.poll() is None:
+                    child.terminate()
+                    child.wait(timeout=5)
+                raise
+        with bus._lock():
+            registration, revision = dashboard_config(bus, plan_record)
+            active = bus.root / 'dashboard-active.json'
+            old = bus._read_object(active)
+            newer = timestamp(old.get('since')) <= timestamp(since)
+            selection = {'scope': scope, 'since': since}
+            if args.source == 'events':
+                run = source_key[1]
+                old_run = old.get('eventRun')
+                same_file = old.get('eventsFile') == source_key[0]
+                start = event_starts.get(run)
+                old_start = old.get('eventStartedAt') if same_file else None
+                if same_file and old_run == run and old_start is not None:
+                    start = min(start, old_start) if start is not None else old_start
+                selection.update(eventsFile=source_key[0], eventRun=run, eventStartedAt=start)
+                if same_file and old_run and old_run != run:
+                    if run not in event_starts:
+                        newer = False
+                    elif old_run in event_starts:
+                        order = sorted(event_starts, key=event_starts.get)
+                        newer = order.index(run) > order.index(old_run)
+                    elif old_start is not None:
+                        # A rotated file may contain historical runs but omit the selected one.
+                        newer = start > old_start
+            if newer and selection != old:
+                roster = bus._read_optional_json(bus.dashboard_dir / 'roster.json')
+                if isinstance(roster, list):
+                    bus._atomic(bus.root / 'roster.json', roster)
+                bus._atomic(active, selection)
+        expected_run = source_key[1] if args.source == 'events' else None
+        deadline = time.monotonic() + 7
+        while receipt['annotations'] != revision or (expected_run and receipt['eventRun'] != expected_run):
+            if time.monotonic() >= deadline:
+                raise ValueError(f'成员登记已写入，看板尚未加载；可重试，详见 {log}')
+            time.sleep(.15)
+            receipt = dashboard_receipt(runtime, thread, since, version, scope)
+            # A coordinator may advance a member while the board reloads its settings.
+            with bus._lock():
+                registration, revision = dashboard_config(bus, None)
+            if plan_record and registration['status'] != 'registered':
+                raise ValueError('成员登记在看板加载前被移除；请重新登记')
+        if args.runtime_file:
+            export = Path(args.runtime_file).resolve()
+            if export != runtime:
+                export.parent.mkdir(parents=True, exist_ok=True)
+                bus._atomic(export, json.loads(runtime.read_text(encoding='utf-8')))
+        return {'url': receipt['url'], 'registration': registration}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['serve', 'ready'])
+    parser.add_argument('command', choices=['serve', 'ready', 'start'])
     parser.add_argument('--workspace', default=str(Path.cwd()))
     parser.add_argument('--source', choices=['codex', 'events'], default='codex',
                         help='codex: read Codex session logs; events: read the host-neutral events.jsonl')
@@ -1230,13 +1492,27 @@ def main():
     parser.add_argument('--usage', choices=['zcode', 'events'], default='zcode',
                         help='events source: zcode reads token counters from that ZCode session and trusts usage events '
                              'only for members it does not cover; events trusts usage events alone')
-    parser.add_argument('--sessions-dir', default=str(Path.home() / '.codex/sessions'))
+    parser.add_argument('--sessions-dir')
     parser.add_argument('--thread-id')
     parser.add_argument('--since', help='ISO timestamp; default: most recent root task start at launch')
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--runtime-file', help='Runtime receipt path written by serve and read by ready')
     parser.add_argument('--ui-version', help='Expected page version when checking ready')
+    parser.add_argument('--plan', help='start: validate and register a plan in this dashboard window')
+    parser.add_argument('--solo', action='store_true', help='start: validate the plan for a host with no native subagents')
+    parser.add_argument('--managed-scope', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not args.sessions_dir:
+        home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') if args.command == 'start' else Path.home() / '.codex'
+        args.sessions_dir = str(home / 'sessions')
+    if args.command == 'start':
+        try:
+            result = start_dashboard(args)
+        except (ValueError, OSError, HTTPException, TypeError, KeyError, AttributeError) as exc:
+            print(json.dumps({'error': str(exc)}, ensure_ascii=False), file=sys.stderr)
+            return 1
+        print(json.dumps(result, ensure_ascii=False, separators=(',', ':')))
+        return 0
     if args.command == 'ready':
         if not args.runtime_file or not args.thread_id:
             parser.error('ready 需要 --runtime-file 和 --thread-id')
@@ -1270,6 +1546,8 @@ def main():
                 parser.error('本工作区未找到主 chat；请明确提供 --thread-id')
             args.thread_id = max(candidates, key=lambda meta: meta['file'].stat().st_mtime)['id']
         board = Board(args.sessions_dir, args.thread_id, args.since, args.workspace)
+    if args.managed_scope:
+        board.bus.bind_dashboard(args.managed_scope)
     board.refresh()
     server = DashboardServer(('127.0.0.1', args.port), board)
     url = f'http://127.0.0.1:{server.server_address[1]}/'
@@ -1277,7 +1555,11 @@ def main():
     if args.runtime_file:
         runtime_path = Path(args.runtime_file)
         runtime_path.parent.mkdir(parents=True, exist_ok=True)
-        runtime_path.write_text(json.dumps(runtime, ensure_ascii=False, indent=2), encoding='utf-8')
+        if args.managed_scope:
+            runtime.update(pid=os.getpid(), scope=args.managed_scope)
+            board.bus._atomic(runtime_path, runtime)
+        else:
+            runtime_path.write_text(json.dumps(runtime, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(runtime, ensure_ascii=False), flush=True)
     threading.Thread(target=board.watch, daemon=True).start()
     try:
@@ -1292,4 +1574,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

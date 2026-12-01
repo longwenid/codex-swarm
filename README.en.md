@@ -49,7 +49,7 @@ The detailed workflow covers teammate reuse, event waits, safe handoffs and usag
 
 Swarm HQ shows activity, members, relationships and the shared message board for a selected session and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
 
-When the dashboard is ready, the coordinator shares its link in the chat before dispatching work. The final reply keeps the link, and the same page updates as work progresses. The screenshot comes from a real collaboration and shows stage names and member states. The interface is primarily Chinese. [Dashboard guide](references/dashboard.md)
+From the project directory, run `python3 <skill-dir>/scripts/swarm_board.py start --plan work/swarm/plan.json` to get the dashboard URL and member registration result. If the plan is still being drafted, omit `--plan` to get the URL, then run the same command with the plan when it is ready. The coordinator shares the link before dispatch and includes it in the final reply. [Dashboard guide](references/dashboard.md)
 
 ![Swarm HQ pixel office scene](docs/images/factory-overview.jpg)
 

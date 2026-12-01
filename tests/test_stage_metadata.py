@@ -1,9 +1,15 @@
 """Workflow ownership must stay explicit and scoped to the monitored chat."""
+import concurrent.futures
 import importlib.util
 import json
+import os
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.request import urlopen
 
 spec = importlib.util.spec_from_file_location('swarm_board', Path(__file__).resolve().parents[1] / 'scripts/swarm_board.py')
 board_module = importlib.util.module_from_spec(spec)
@@ -92,6 +98,157 @@ class StageMetadataTests(unittest.TestCase):
             board.refresh()
             self.assertEqual(board.state['members'][1]['stageId'], '__unassigned__')
             self.assertNotIn('roleLabel', board.state['members'][1])
+
+
+class ManagedDashboardTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name).resolve()
+        self.sessions = self.work / 'sessions'
+        self.day = self.sessions / '2026/11/28'
+        self.day.mkdir(parents=True)
+        self.export = self.work / 'latest.json'
+        self.config = self.work / 'plan.json'
+        self.session('root')
+        self.addCleanup(self.stop_dashboards)
+
+    def session(self, name, parent=None, cwd=None):
+        meta = {'id': name, 'cwd': str(cwd or self.work), 'parent_thread_id': parent,
+                'agent_path': '/root/' + name if parent else '/root'}
+        data = dict(type='session_meta', timestamp='2026-11-28T00:00:00Z', payload=meta)
+        file = self.day / (name + '.jsonl')
+        file.write_text(json.dumps(data) + '\n')
+        return file
+
+    def stop_dashboards(self):
+        for path in self.work.glob('work/swarm/board-bus/*/dashboards/*/runtime.json'):
+            try:
+                os.kill(json.loads(path.read_text())['pid'], signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    def invoke(self, *options, success=True):
+        cmd = [sys.executable, str(Path(board_module.__file__)), 'start', '--runtime-file',
+               str(self.export), '--sessions-dir', str(self.sessions), *options]
+        result = subprocess.run(cmd, cwd=self.work, capture_output=True, text=True,
+                                env={**os.environ, 'CODEX_THREAD_ID': 'root'})
+        if not success:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, '')
+            return json.loads(result.stderr)['error']
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(set(receipt), {'url', 'registration'})
+        return receipt
+
+    def plan(self):
+        def task(name, stage):
+            return {'id': name, 'stage': stage, 'owner': name, 'brief': 'initial', 'reads': [],
+                    'read_only': True, 'acceptance': ['verified']}
+        plan = {'goal': 'review', 'stages': [{'id': key, 'title': key} for key in ['first', 'next', 'old']],
+                'tasks': [task('root', 'first'), task('worker', 'next'), task('removed', 'old')]}
+        self.config.write_text(json.dumps(plan))
+        return plan
+
+    def config_file(self, receipt):
+        with urlopen(receipt['url'] + 'api/state?brief=1', timeout=4) as response:
+            return Path(json.load(response)['sharedBoard']['membersFile'])
+
+    def test_concurrent_launch_plan_revision_and_window_isolation(self):
+        plan = self.plan()
+        self.export.write_text('{')  # partial optional receipt from an interrupted caller
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            results = list(pool.map(lambda i: self.invoke('--plan', 'plan.json'), range(3)))
+        initial = results[0]
+        self.assertEqual(results, [initial] * 3)
+        self.assertEqual(initial['registration'], {'status': 'registered', 'plannedOwners': 3})
+        self.assertEqual(len(list(self.work.rglob('runtime.json'))), 1)
+        old_runtime = self.export.read_text()
+        settings = self.config_file(initial)
+        live = json.loads(settings.read_text())
+        live['members']['/root/worker'].update(employment='dismissed', taskId='manual', stageId='first')
+        live['members']['/root/new'] = {'stageId': 'custom'}
+        live['stages'].append({'id': 'custom', 'title': 'live'})
+        settings.write_text(json.dumps(live))
+        self.assertEqual(self.invoke('--plan', 'plan.json'), initial)
+        self.assertEqual(json.loads(settings.read_text()), live)
+        plan['tasks'][1]['brief'] = 'revised'
+        plan['stages'].pop(2)
+        plan['tasks'].pop()
+        self.config.write_text(json.dumps(plan))
+        self.assertEqual(self.invoke('--plan', 'plan.json')['registration']['plannedOwners'], 2)
+        revised = json.loads(settings.read_text())
+        self.assertEqual(revised['members']['/root/worker'], {'stageId':'first','brief':'revised',
+                                                              'employment':'dismissed','taskId':'manual'})
+        self.assertNotIn('/root/removed', revised['members'])
+        self.assertIn('/root/new', revised['members'])
+        self.assertEqual([st['id'] for st in revised['stages']], ['first', 'next', 'custom'])
+        with (self.day / 'root.jsonl').open('a') as f:
+            f.write(json.dumps({'type':'event_msg','timestamp':'2026-11-28T01:00:00Z',
+                                'payload':{'type':'task_started'}}) + '\n')
+        fresh = self.invoke()
+        self.assertNotEqual(initial['url'], fresh['url'])
+        self.assertEqual(fresh['registration'], {'status':'pending'})
+        self.assertNotEqual(settings, self.config_file(fresh))
+        self.export.write_text(old_runtime)
+        self.assertEqual(self.invoke(), fresh)
+        self.assertEqual(json.loads(settings.read_text()), revised)
+
+    def test_first_named_event_run_claims_the_early_board_and_old_run_cannot_take_roster(self):
+        self.plan()
+        args = ['--source', 'events', '--usage', 'events', '--thread-id', 'root']
+        events = self.work / 'work/swarm/events.jsonl'
+        early = self.invoke(*args, '--plan', 'plan.json')
+        # An old untagged root still has the same dashboard.
+        def member(ident, run, ts):
+            record = {'type':'member','id':ident,'ts':ts}
+            if ident != 'root':
+                record['parent'] = 'root'
+            if run:
+                record.update(rootId='root', runId=run)
+            with events.open('a') as stream:
+                stream.write(json.dumps(record) + '\n')
+        member('root', None, '2026-11-28T00:00:00Z')
+        self.assertEqual(self.invoke(*args), early)
+        member('root', 'first', '2026-11-28T00:01:00Z')
+        member('one', 'first', '2026-11-28T00:01:01Z')
+        self.assertEqual(self.invoke(*args), early)
+        first_file = self.config_file(early)
+        member('root', 'second', '2026-11-28T00:02:00Z')
+        member('two', 'second', '2026-11-28T00:02:01Z')
+        later = self.invoke(*args)
+        self.assertNotEqual(later['url'], early['url'])
+        self.assertEqual(later['registration'], {'status':'pending'})
+        self.assertEqual(self.invoke(*args, '--event-run', 'first'), early)
+        busdir = first_file.parents[2]
+        active = json.loads((busdir / 'dashboard-active.json').read_text())
+        self.assertEqual(active['eventRun'], 'second')
+        self.assertEqual({m['id'] for m in json.loads((busdir / 'roster.json').read_text())}, {'root','two'})
+        member('root', 'delayed-history', '2026-11-27T00:01:00Z')
+        member('old', 'delayed-history', '2026-11-27T00:01:01Z')
+        self.assertEqual(self.invoke(*args), later)
+        self.invoke(*args, '--event-run', 'delayed-history')
+        self.assertEqual(json.loads((busdir / 'dashboard-active.json').read_text())['eventRun'], 'second')
+        self.assertEqual({m['id'] for m in json.loads((busdir / 'roster.json').read_text())}, {'root','two'})
+        events.rename(events.with_suffix('.archived'))
+        member('root', 'rotated-history', '2026-11-26T00:01:00Z')
+        member('earlier', 'rotated-history', '2026-11-26T00:01:01Z')
+        self.invoke(*args, '--event-run', 'rotated-history')
+        active = json.loads((busdir / 'dashboard-active.json').read_text())
+        self.assertEqual(active['eventRun'], 'second')
+        self.assertEqual(active['eventStartedAt'], board_module.timestamp('2026-11-28T00:02:00Z'))
+        self.assertEqual({m['id'] for m in json.loads((busdir / 'roster.json').read_text())}, {'root','two'})
+
+    def test_rejects_invalid_plan_nonroot_wrong_workspace_and_date(self):
+        self.config.write_text('{"tasks":[]}')
+        self.assertIn('计划校验失败', self.invoke('--plan', 'plan.json', success=False))
+        self.session('child', 'root')
+        self.assertIn('主会话', self.invoke('--thread-id', 'child', success=False))
+        self.session('elsewhere', cwd=self.work.parent)
+        self.assertIn('工作区', self.invoke('--thread-id', 'elsewhere', success=False))
+        self.assertTrue(self.invoke('--since', 'not-a-date', success=False))
+        self.assertEqual(list(self.work.rglob('runtime.json')), [])
 
 
 class ConversationTests(unittest.TestCase):

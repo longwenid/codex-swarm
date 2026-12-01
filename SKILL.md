@@ -7,19 +7,26 @@ metadata:
 
 # Swarm
 
-用宿主提供的子 agent 能力派发、通信和等待，不绑定具体产品或模型。规则中的 `spawn`、`message`、`wait`、`clean-context` 是能力名，各宿主的对应工具见[宿主适配](references/host-adapters.md)。成员共享工作区，遵循宿主的并发、模型、权限和停止约束。宿主没有子 agent 能力时走[单会话模式](references/solo-mode.md)并如实说明限制。只有实际派发后才报告已使用 swarm 协作。
-
 ## 1. 启动看板
 
-开始协作时先按真实主会话 ID 启动或复用本机看板。用 `swarm_board.py ready` 核对会话、时间范围和页面，并查看实际的 `uiVersion`。就绪后立即在当前聊天的进度消息发回可点击链接，再继续读取大批材料、正式派发或等待。阶段清单可以随后补齐到同一看板。
+在目标工作区按当前情况执行一条命令。`<skill-dir>` 为本文件所在目录。
 
-发链接后可用宿主的浏览器能力打开一次。自动打开和启动命令的输出是辅助，聊天里仍要发链接。复用看板也把入口发到当前聊天，任务最终回复带上同一个链接。若启动失败，及时报出原因，在恢复后立即发链接。用户只要求打开看板时，返回已验证的入口即可。[看板指南](references/dashboard.md)
+```sh
+# 用户给了计划路径，直接把实际路径传给 --plan
+python3 "<skill-dir>/scripts/swarm_board.py" start --plan work/swarm/plan.json
+# 尚无计划，或只要求打开看板
+python3 "<skill-dir>/scripts/swarm_board.py" start
+```
+
+Codex 自动使用当前聊天身份。成功后立即把 `url` 作为可点击链接发到当前聊天，最终回复保留此链接。只要求打开看板时到此完成。`registration.status` 为 `registered` 时，直接用下节的 `prepare` 派发；为 `pending` 时，计划就绪后重跑带 `--plan` 的命令。日常启动与派发无需预读计划正文、指南或宿主工具目录，也无需回读成员名单。主会话按自身任务和异常处理需要读取材料。
+
+其他宿主通过 `--source events --thread-id <真实根成员ID>` 接入已有事件流。启动失败时按错误处理，诊断见[看板指南](references/dashboard.md)。
 
 ## 2. 拆分与分工
 
-小任务由主会话直接做。并行任务按产物划分责任人、可写范围、依赖、验收条件和独立复核，可用 `swarm_plan.py init` 建计划。常规派发运行 `python3 <skill-dir>/scripts/swarm_plan.py prepare <计划> --thread-id <主会话ID>`，一次校验并为当前一组生成简报。回执给出目录、就绪的责任人和简报文件；把对应文件路径交给成员。若有 `routeFile`，让宿主适配器在本地取完整值，或用 `resolve-route` 取已有成员的短原生 ID。完整校验和成员配置已落盘，按回执的 members 文件更新看板。复杂拆分和交接见[任务拆分指南](references/task-planning.md)。
+小任务由主会话直接做。并行任务按产物划分责任人、可写范围、依赖、验收条件和独立复核，可用 `swarm_plan.py init` 建计划。运行 `python3 "<skill-dir>/scripts/swarm_plan.py" prepare <计划路径> --thread-id "$CODEX_THREAD_ID"` 校验并准备当前一组简报；其他宿主传真实根成员 ID。把回执给出的简报路径交给对应责任人。若有 `routeFile`，让宿主适配器在本地取完整值，或用 `resolve-route` 取已有成员的短原生 ID。复杂拆分和交接见[任务拆分指南](references/task-planning.md)。
 
-初次分工确定后，把计划里的全部环节写到已交付的看板，尚未派发的环节也会出现。给每个子成员写一个简短的公开职责名 `roleLabel`，用具体对象加动作，例如「接口实现」「身体指标核查」「回归复核」。按真实派发和交接更新成员归属及职责名。
+在计划中声明全部环节，给每个子成员写一个简短的公开职责名 `roleLabel`，例如「接口实现」「回归复核」。协调者用 `start --plan` 登记分工。执行、通信和等待使用宿主已有的子 agent 能力，遵循其并发、模型、权限和停止约束。仅实际派发后报告已使用协作。宿主缺少子 agent 能力时采用[单会话模式](references/solo-mode.md)并说明限制。
 
 - **主会话**：目标、分工、依赖、异常决策、最终汇总；只取短回执和必要证据。
 - **执行成员**：各自范围内的实现、整合和完整报告；按计划声明的范围读取原件与必要关联；按依赖与写入范围组成最小团队；重叠写入串行，或隔离后指定整合者。

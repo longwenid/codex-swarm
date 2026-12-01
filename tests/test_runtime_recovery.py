@@ -2,7 +2,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -10,6 +12,7 @@ import tempfile
 from textwrap import dedent
 from threading import Thread
 import unittest
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -35,7 +38,7 @@ class RuntimeTests(unittest.TestCase):
         return {'timestamp': f'2026-11-28T00:00:{sec:02d}Z', 'type': kind, 'payload': payload}
 
     def session(self, ident, parent, sec, rows=(), **fields):
-        meta = dict(id=ident, parent_thread_id=parent, agent_path='/root/' + ident, **fields)
+        meta = {'id': ident, 'parent_thread_id': parent, 'agent_path': '/root/' + ident, **fields}
         path = self.day / (ident + '.jsonl')
         path.write_text(''.join(json.dumps(r) + '\n' for r in [self.row(sec, 'session_meta', meta), *rows]))
         return path
@@ -105,6 +108,106 @@ class RuntimeTests(unittest.TestCase):
                                        'since': '2026-11-28T00:00:00+00:00'}), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, '本机 HTTP'):
             dashboard_receipt(runtime, 'r')
+
+    def dashboard_start(self, *args, runtime=None, success=True):
+        command = [sys.executable, str(ROOT / 'scripts/swarm_board.py'), 'start', *args]
+        if runtime:
+            command += ['--runtime-file', str(runtime)]
+        result = subprocess.run(command, cwd=self.workspace, text=True, capture_output=True, timeout=25,
+                                env={**os.environ, 'CODEX_HOME': str(self.workspace), 'CODEX_THREAD_ID': 'r'})
+        if not success:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.strip(), '')
+            self.assertTrue(json.loads(result.stderr)['error'])
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(set(receipt), {'url', 'registration'})
+        self.assertEqual(urlsplit(receipt['url']).hostname, '127.0.0.1')
+        return receipt
+
+    def stop_fixture_boards(self):
+        # Even a failing startup assertion must release the servers created by this fixture.
+        for path in self.workspace.glob('work/swarm/board-bus/*/dashboards/*/runtime.json'):
+            try:
+                value = json.loads(path.read_text())
+                if not isinstance(value, dict) or not value.get('scope'):
+                    continue
+                pid = value.get('pid')
+                if type(pid) is int and pid > 1 and urlsplit(value.get('url', '')).hostname == '127.0.0.1':
+                    os.kill(pid, signal.SIGTERM)
+            except (ValueError, FileNotFoundError, ProcessLookupError):
+                pass
+
+    def served_state(self, address):
+        url = urlsplit(address)
+        http = HTTPConnection(url.hostname, url.port, timeout=3)
+        try:
+            http.request('GET', '/api/state?brief=1')
+            response = http.getresponse()
+            self.assertEqual(response.status, 200)
+            return json.load(response)
+        finally:
+            http.close()
+
+    def test_dashboard_start_current_chat_then_register_and_preserve_live_handoff(self):
+        self.addCleanup(self.stop_fixture_boards)
+        self.session('r', None, 0, agent_path='/root', cwd=str(self.workspace))
+        self.session('worker', 'r', 1, cwd=str(self.workspace))
+        self.session('unrelated', None, 2, agent_path='/root', cwd=str(self.workspace))  # Newest file, same workspace.
+        opened = self.dashboard_start()
+        self.assertEqual(opened['registration'], {'status': 'pending'})
+        state = self.served_state(opened['url'])
+        self.assertEqual(state['runId'], 'r')
+        self.assertEqual({m['id'] for m in state['members']}, {'r', 'worker'})
+        plan_file = self.workspace / 'work/swarm/plan.json'
+        task = dict(id='check', stage='review', owner='worker', roleLabel='初审', brief='check totals',
+                    read_only=True, reads=[], acceptance=['totals checked'])
+        plan = dict(goal='verify totals', stages=[dict(id='review', title='复核')], tasks=[
+            task, {**task, 'id':'future', 'owner':'next'}])
+        plan_file.write_text(json.dumps(plan))
+        registered = self.dashboard_start('--plan', 'work/swarm/plan.json')
+        self.assertEqual(registered, dict(url=opened['url'], registration=dict(status='registered', plannedOwners=2)))
+        self.assertEqual(self.dashboard_start('--plan', 'work/swarm/plan.json'), registered)
+
+        # The receipt describes the served configuration. Unstarted plan owners stay off the live roster.
+        state = self.served_state(registered['url'])
+        members = {m['id']: m for m in state['members']}
+        self.assertEqual(members.keys(), {'r', 'worker'})
+        self.assertEqual((members['worker']['roleLabel'], members['worker']['stageId']), ('初审', 'review'))
+        member_file = Path(state['sharedBoard']['membersFile'])
+        live = json.loads(member_file.read_text())
+        live['members']['/root/worker'].update(taskId='local-step', roleLabel='现场复查')
+        member_file.write_text(json.dumps(live))
+        plan['stages'][0]['title'] = '总账复核'
+        task['roleLabel'] = '计划复查'
+        plan_file.write_text(json.dumps(plan))
+        self.assertEqual(self.dashboard_start('--plan', 'work/swarm/plan.json'), registered)
+        worker = next(m for m in self.served_state(registered['url'])['members'] if m['id'] == 'worker')
+        self.assertEqual((worker['taskId'], worker['roleLabel'], worker['stageTitle']), ('local-step', '现场复查', '总账复核'))
+        self.dashboard_start('--plan', 'missing-plan.json', success=False)
+        self.assertEqual(self.dashboard_start(), registered)
+
+    def test_dashboard_start_event_source_with_explicit_root(self):
+        self.addCleanup(self.stop_fixture_boards)
+        events = self.workspace / 'work/swarm/events.jsonl'
+        rows = [dict(type='member', id='main', role='coordinator'),
+                dict(type='member', id='reader', parent='main', role='worker')]
+        events.write_text(''.join(json.dumps({**row, 'ts': '2026-11-28T00:00:00Z', 'rootId':'main',
+                                               'runId':'fixture'}) + '\n' for row in rows))
+        plan_file = self.workspace / 'events-plan.json'
+        plan_file.write_text(json.dumps(dict(goal='check events', stages=[dict(id='audit', title='核对')],
+            tasks=[dict(id='read', stage='audit', owner='reader', read_only=True, reads=[], brief='check',
+                        acceptance=['events match'])])))
+        args = ['--source', 'events', '--thread-id', 'main', '--event-run', 'fixture', '--usage', 'events',
+                '--plan', str(plan_file)]
+        runtime = self.workspace / 'events-runtime.json'
+        opened = self.dashboard_start(*args, runtime=runtime)
+        self.assertEqual(opened['registration'], {'status': 'registered', 'plannedOwners': 1})
+        state = self.served_state(opened['url'])
+        self.assertEqual(state['runId'], 'main')
+        self.assertEqual({m['id'] for m in state['members']}, {'main', 'reader'})
+        self.assertEqual(self.dashboard_start(*args, runtime=runtime), opened)
 
     def test_tree_window_and_native_source_variants(self):
         start = self.row(10, '', {})['timestamp']

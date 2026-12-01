@@ -4,7 +4,17 @@
 
 ## 环节与成员归属
 
-协调者先按[任务拆分指南](task-planning.md)完成拆分并声明全部环节，再在 `/api/state` 返回的 `sharedBoard.membersFile` 写入公开工作环节与成员归属。每个根聊天使用自己的配置路径。已有 `work/swarm/dashboard-members.json` 按 `threadId` 兼容读取并保存到对应聊天，新配置优先。顶层 `threadId` 必须匹配正在监控的聊天。`stages` 是有序数组，每项有稳定 `id`、`title`、真实成员路径或会话 ID 数组 `members`。每次确定分工或派发后批量更新，服务自动重新加载，无须重启。
+协调者在计划中声明全部环节、责任人及公开职责名，再从项目工作区运行登记命令。尚未派发的环节也会显示。成员按收到的简报执行；看板从宿主记录获取实际身份和状态。
+
+```sh
+python3 "<skill-dir>/scripts/swarm_board.py" start --plan work/swarm/plan.json
+```
+
+分工调整后，协调者用更新后的计划重跑同一命令。由计划维护的环节、职责与成员归属随之更新；现场新增项、已修改的职责与归属、交接记录 `taskId` 和离场记录 `employment` 会保留。
+
+### 排查成员归属
+
+比对计划与现场数据时，`swarm_plan.py members <计划> --thread-id <真实根会话ID>` 可生成预期名单，`/api/state?brief=1` 中的 `sharedBoard.membersFile` 指向服务实际使用的配置。以下是文件格式。`start` 按聊天及运行窗口隔离分工；手动运行的旧 `serve` 入口仍可按 `threadId` 兼容读取 `work/swarm/dashboard-members.json`。已授权的现场交接或退场只更新相关成员记录。
 
 ```json
 {

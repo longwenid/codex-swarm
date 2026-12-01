@@ -145,10 +145,11 @@ class Bus:
         self._roster_file = self.root / 'roster.json'
         self._bridge_file = self.root / 'bridge.json'
         self._notices_file = self.root / 'notifications.json'
+        self.dashboard_dir = self.root
 
     @contextmanager
-    def _lock(self):
-        fd = os.open(self.root / 'bus.lock', os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
+    def _lock(self, name='bus.lock'):
+        fd = os.open(self.root / name, os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
         try:
             if fcntl is not None:
                 fcntl.flock(fd, fcntl.LOCK_EX)
@@ -207,9 +208,17 @@ class Bus:
         value = cls._read_optional_json(path)
         return value if isinstance(value, dict) else {}
 
+    def bind_dashboard(self, scope):
+        if not re.fullmatch(r'[a-f0-9]{32}', scope):
+            raise ValueError('invalid dashboard scope')
+        self.dashboard_dir = self.root / 'dashboards' / scope
+        if not self.dashboard_dir.resolve().is_relative_to(self.root):
+            raise ValueError('dashboard directory escapes bus')
+        self.dashboard_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+
     @property
     def dashboard_members_file(self):
-        return self.root / 'dashboard-members.json'
+        return self.dashboard_dir / 'dashboard-members.json'
 
     def read_dashboard_members(self):
         """Prefer scoped settings and retain the last matching legacy settings."""
@@ -221,6 +230,8 @@ class Bus:
             return data if data.get('threadId') == self.thread_id else None
 
         with self._lock():
+            if self.dashboard_dir != self.root:
+                return read(self.dashboard_members_file) or {}
             current = read(self.dashboard_members_file)
             if current is not None:
                 return current
@@ -230,8 +241,25 @@ class Bus:
                 self._atomic(saved, current)
             return current or last or {}
 
-    def update_roster(self, roster):
+    def update_roster(self, roster, event_run=None, event_started=None):
         with self._lock():
+            if self.dashboard_dir != self.root:
+                active_file = self.root / 'dashboard-active.json'
+                active = self._read_object(active_file)
+                selected = active.get('scope') == self.dashboard_dir.name
+                if selected and event_run and active.get('eventRun') == event_run:
+                    if event_started is None and active.get('eventStartedAt') is not None:
+                        return  # A rotated source no longer contains the active run.
+                scoped = self.dashboard_dir / 'roster.json'
+                if self._read_optional_json(scoped) != roster:
+                    self._atomic(scoped, roster)
+                if not selected:
+                    return
+                if event_run and event_started is not None:
+                    old_start = active.get('eventStartedAt') if active.get('eventRun') == event_run else None
+                    start = min(old_start, event_started) if old_start is not None else event_started
+                    if active.get('eventRun') != event_run or active.get('eventStartedAt') != start:
+                        self._atomic(active_file, {**active, 'eventRun': event_run, 'eventStartedAt': start})
             if self._read_optional_json(self._roster_file) != roster:
                 self._atomic(self._roster_file, roster)
 

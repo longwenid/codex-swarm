@@ -49,7 +49,7 @@ $swarm 打开看板。
 
 Swarm HQ 展示选定会话及其子 agent 的成员、活动、关系和共享消息板。像素公司首格是主控，每个工作环节各占一间房。成员离开后，工位可供后续成员复用。
 
-协作开始时启动或复用本机看板。看板就绪后，协调者在派发前把链接发到聊天里。后续进度在同一页面更新，最终回复保留入口。截图取自一次真实协作，显示环节名与成员状态。界面以中文为主。[看板指南](references/dashboard.md)
+在项目目录运行 `python3 <技能目录>/scripts/swarm_board.py start --plan work/swarm/plan.json`，即可取得看板地址和成员登记结果。计划稍后就绪时，先省略 `--plan` 取得地址，再用同一入口登记。协调者在派发前分享链接，最终回复保留入口。[看板指南](references/dashboard.md)
 
 ![Swarm HQ 像素公司场景](docs/images/factory-overview.jpg)
 
