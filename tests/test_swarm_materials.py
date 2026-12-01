@@ -1,9 +1,13 @@
 import contextlib
 import io
 import json
+import os
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -45,110 +49,166 @@ class MapTests(unittest.TestCase):
 
 
 class MaterialsTests(unittest.TestCase):
-    def test_slices_carry_source_line_numbers_and_respect_the_budget(self):
+    def test_brief_commands_use_actual_plan_and_index_path(self):
         with tempfile.TemporaryDirectory() as folder:
             root, plan = workspace(folder)
+            plan_path = root / 'custom plan.json'
+            plan['tasks'][2]['reviews'].append('up')
+            plan['tasks'][2]['depends_on'].append('up')
+            plan_path.write_text(json.dumps(plan), encoding='utf-8')
+            scripts = Path(mat.__file__).resolve().parent
+            env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
+            brief = subprocess.check_output([sys.executable, str(scripts / 'swarm_plan.py'),
+                                             'brief', plan_path.name, '--task', 'a'],
+                                            cwd=root, env=env, encoding='utf-8')
+
+            def run_brief_command(prefix):
+                line = next(line for line in brief.splitlines() if line.startswith(prefix))
+                command = line.split(chr(96))[1]
+                args = command if os.name == 'nt' else shlex.split(command)
+                receipt = subprocess.check_output(args, cwd=root, env=env, encoding='utf-8')
+                return json.loads(receipt)
+
+            (root / '关键词文件.txt').write_text('alpha\n', encoding='utf-8')
+            result = run_brief_command('必读：')
+            self.assertIn(result['output'], brief)
+            self.assertIn('完整读取原件', brief)
+            index = json.loads((root / result['output']).read_text(encoding='utf-8'))
+            self.assertEqual(Path(index['sources'][0]['path']).read_text(encoding='utf-8'), OUTLINE)
+            evidence = run_brief_command('清单外取证：')
+            self.assertEqual(evidence['hits'], 3)
+
+    def test_materials_reference_complete_large_sources_and_keep_legacy_hints(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, plan = workspace(folder)
+            source = root / 'docs' / 'long.txt'
+            content = 'FIRST\n' + 'x' * 125_000 + '\nLAST\n'
+            source.write_text(content, encoding='utf-8')
+            plan['tasks'][1]['reads'] = ['docs/long.txt#L2', 'docs/long.txt#L3', 'docs/long.txt']
+            plan['tasks'][1]['read_budget_chars'] = 1
             result = mat.materials(plan, 'a', root)
-            text = (root / 'work' / 'swarm' / 'materials' / 'a.md').read_text(encoding='utf-8')
-            self.assertIn('## docs/outline.md L5-L7', text)
-            self.assertIn('5\t## 第一节\n6\talpha one\n7\talpha two\n', text)
-            self.assertEqual((result['lines'], result['blocks']), (3, 1))
-            plan['tasks'][1]['reads'] = ['docs/outline.md']
-            with self.assertRaises(ValueError) as caught:
-                mat.materials(plan, 'a', root, max_chars=50)
-            self.assertIn('above the budget', str(caught.exception))
-            self.assertEqual(len(mat.materials(plan, 'a', root, max_chars=50, allow_large=True)['files']), 1)
-            plan['tasks'][1]['read_budget_chars'] = 10
-            with self.assertRaises(ValueError):
-                mat.materials(plan, 'a', root)
-            self.assertEqual(len(mat.materials(plan, 'a', root, allow_large=True)['files']), 1)
+            index = json.loads(Path(result['output']).read_text(encoding='utf-8'))
+            self.assertEqual(index, {'task': 'a', 'sources': [
+                {'path': source.resolve().as_posix(), 'focus': [[2, 2], [3, 3]]},
+            ]})
+            self.assertEqual(result['sources'], 1)
+            self.assertEqual(Path(index['sources'][0]['path']).read_text(encoding='utf-8'), content)
+            self.assertEqual(list(Path(result['output']).parent.iterdir()), [Path(result['output'])])
 
-    def test_large_slices_are_sharded_and_upstream_products_are_checked_when_slicing(self):
+    def test_missing_upstream_material_is_rejected_until_present(self):
         with tempfile.TemporaryDirectory() as folder:
             root, plan = workspace(folder)
-            (root / 'docs' / 'big.md').write_text('\n'.join(f'line {i} ' + 'x' * 60 for i in range(1, 400)), encoding='utf-8')
-            plan['tasks'][1]['reads'] = ['docs/big.md']
-            result = mat.materials(plan, 'a', root, shard_chars=8000)
-            self.assertGreater(len(result['files']), 1)
-            first = Path(result['files'][0]).read_text(encoding='utf-8')
-            self.assertIn('# a 切片 1/', first)
-            self.assertLessEqual(len(first), 8000 + 400)
-            self.assertIn('1\tline 1 ', first)
             plan['tasks'][1]['reads'] = ['work/swarm/out/missing.md']
-            with self.assertRaises(ValueError) as caught:
+            with self.assertRaisesRegex(ValueError, 'upstream products'):
                 mat.materials(plan, 'a', root)
-            self.assertIn('upstream products', str(caught.exception))
+            (root / 'work/swarm/out/missing.md').write_text('upstream content', encoding='utf-8')
+            self.assertEqual(mat.materials(plan, 'a', root)['sources'], 1)
 
-    def test_reviewers_get_a_map_instead_of_slices(self):
+    def test_reviewer_and_first_pass_search_use_original_file_references(self):
         with tempfile.TemporaryDirectory() as folder:
             root, plan = workspace(folder)
+            source = root / 'docs/outline.md'
             plan['tasks'][2]['reads'] = ['docs/outline.md']
             result = mat.materials(plan, 'r', root)
-            self.assertEqual([Path(f).name for f in result['files']], ['r-map.md'])
-            text = (root / 'work' / 'swarm' / 'materials' / 'r-map.md').read_text(encoding='utf-8')
-            self.assertIn('L5 第一节 L5-L8', text)
-            self.assertNotIn('alpha one', text)
-            self.assertEqual(mat.materials(plan, 'up', root)['files'], [])
-
-    def test_keywords_produce_first_pass_evidence(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root, plan = workspace(folder)
+            index = json.loads(Path(result['output']).read_text(encoding='utf-8'))
+            self.assertEqual(index['sources'], [{'path': source.resolve().as_posix()}])
+            plan['tasks'][1]['reads'] = []
             plan['tasks'][1]['keywords'] = ['beta']
             result = mat.materials(plan, 'a', root)
+            index = json.loads(Path(result['output']).read_text(encoding='utf-8'))
+            self.assertEqual(index['sources'], [])
             self.assertEqual(result['evidence']['hits'], 2)
-            self.assertTrue(Path(result['evidence']['output']).is_file())
+            self.assertEqual(index['evidence'], result['evidence']['output'])
 
 
 class ExtractTests(unittest.TestCase):
-    def test_hits_are_bounded_de_duplicated_across_calls_and_logged(self):
+    def test_explicit_source_scope_and_legacy_focus_search_complete_files(self):
         with tempfile.TemporaryDirectory() as folder:
             root, plan = workspace(folder)
-            out = root / 'work' / 'swarm' / 'materials'
-            # The plan's sourceRoots are searched, listed or not, so evidence outside reads still has a channel.
-            first = mat.extract(plan, 'a', ['alpha', '# comment'], None, root)
-            self.assertEqual((first['hits'], first['returned']), (3, 3))
-            self.assertIn('## docs/notes.txt L1-L3', first['content'])
-            self.assertIn('## docs/outline.md L4-L9', first['content'])
-            self.assertIn('6\talpha one', first['content'])
-            self.assertTrue((out / 'a.extract-1.md').is_file())
-            second = mat.extract(plan, 'a', ['alpha', 'beta'], None, root)
-            self.assertEqual((second['hits'], second['returned']), (2, 2))
-            self.assertNotIn('alpha one', second['content'])
-            self.assertIn('## docs/outline.md L8-L14', second['content'])
-            log = (out / 'a.scope.log').read_text(encoding='utf-8').strip().split('\n')
-            self.assertEqual(len(log), 2)
-            self.assertEqual(log[1].split('\t')[3:6], ['2', str(second['chars']), '2'])
-            state = json.loads((out / 'a.extract-state.json').read_text(encoding='utf-8'))
-            self.assertEqual(state['calls'], 2)
-            self.assertEqual(state['returned']['docs/notes.txt'], [1])
-            self.assertEqual(state['returned']['docs/outline.md'], [6, 7, 10, 13])
-        with tempfile.TemporaryDirectory() as folder:
-            root, plan = workspace(folder)
-            capped = mat.extract(plan, 'a', ['alpha', 'beta'], None, root, max_hits=1)
-            self.assertEqual((capped['hits'], capped['returned'], capped['truncated']), (5, 1, True))
-            # the first hit of `capped` is already on record, so `tight` only sees the two remaining alpha lines
-            tight = mat.extract(plan, 'a', ['alpha'], None, root, max_chars=10)
-            self.assertEqual((tight['returned'], tight['truncated']), (2, True))
-            only = mat.extract(plan, 'a', ['nothing'], ['docs/notes.txt'], root)
-            self.assertEqual((only['hits'], only['returned']), (1, 1))
+            explicit = mat.extract(plan, 'a', ['alpha'], ['docs/notes.txt'], root)
+            self.assertEqual((explicit['scanned'], explicit['hits']), (1, 1))
 
-    def test_cli_prints_bounded_content_and_exit_codes(self):
+            del plan['sourceRoots']
+            fallback = mat.extract(plan, 'a', ['beta'], None, root)
+            self.assertEqual((fallback['scanned'], fallback['hits']), (1, 2))
+            index = json.loads(Path(fallback['output']).read_text(encoding='utf-8'))
+            self.assertEqual(index['sources'], [
+                {'path': (root / 'docs/outline.md').resolve().as_posix(), 'lines': [10, 13]},
+            ])
+
+    def test_all_matches_in_large_file_are_indexed_by_each_query(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, plan = workspace(folder)
+            large = root / 'docs' / 'large.txt'
+            content = ('needle ' + 'x' * 200 + '\n') * 65 + 'x' * 2_050_000 + '\nneedle last\nEND\n'
+            large.write_text(content, encoding='utf-8')
+            plan['sourceRoots'] = ['docs', str(large)]
+            first = mat.extract(plan, 'a', ['needle'], None, root)
+            second = mat.extract(plan, 'a', ['needle'], None, root)
+            self.assertEqual((first['hits'], first['sources'], first['scanned']), (66, 1, 3))
+            self.assertNotEqual(first['output'], second['output'])
+            index = json.loads(Path(first['output']).read_text(encoding='utf-8'))
+            self.assertEqual(index, json.loads(Path(second['output']).read_text(encoding='utf-8')))
+            self.assertEqual(index['sources'], [{'path': large.resolve().as_posix(),
+                                                 'lines': list(range(1, 66)) + [67]}])
+            self.assertEqual(Path(index['sources'][0]['path']).read_text(encoding='utf-8'), content)
+            log_path = root / mat.MATERIALS_DIR / 'a.scope.log'
+            self.assertEqual([json.loads(line)['hits'] for line in log_path.read_text().splitlines()], [66, 66])
+
+    def test_concurrent_extracts_publish_separate_full_indexes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, plan = workspace(folder)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                calls = [pool.submit(mat.extract, plan, 'a', ['alpha'], None, root) for _ in range(2)]
+                results = [call.result() for call in calls]
+
+            self.assertEqual({Path(result['output']).name for result in results},
+                             {'a.extract-1.json', 'a.extract-2.json'})
+            for result in results:
+                self.assertEqual(result['hits'], 3)
+                self.assertEqual(len(json.loads(Path(result['output']).read_text())['sources']), 2)
+
+    def test_legacy_artifacts_do_not_hide_previously_omitted_hits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, plan = workspace(folder)
+            out = root / mat.MATERIALS_DIR
+            out.mkdir()
+            old_output = out / 'a.extract-1.md'
+            old_output.write_text('previous partial output\n', encoding='utf-8')
+            (out / 'a.extract-state.json').write_text(
+                json.dumps({'calls': 1, 'returned': {'docs/notes.txt': [1], 'docs/outline.md': [6, 7]}}),
+                encoding='utf-8')
+
+            result = mat.extract(plan, 'a', ['alpha'], None, root)
+            self.assertEqual(result['hits'], 3)
+            self.assertEqual(Path(result['output']).name, 'a.extract-2.json')
+            self.assertEqual(old_output.read_text(encoding='utf-8'), 'previous partial output\n')
+
+    def test_cli_returns_index_and_ignores_legacy_limits(self):
         with tempfile.TemporaryDirectory() as folder:
             root, plan = workspace(folder)
             patterns = root / 'patterns.txt'
             patterns.write_text('alpha\n', encoding='utf-8')
+            args = [str(root / 'plan.json'), '--task', 'a', '--workspace', str(root)]
             buffer = io.StringIO()
             with contextlib.redirect_stdout(buffer):
-                code = mat.main(['extract', str(root / 'plan.json'), '--task', 'a', '--patterns-file', str(patterns), '--workspace', str(root)])
+                code = mat.main(['extract', *args, '--patterns-file', str(patterns),
+                                 '--max-hits', '1', '--max-chars', '1', '--context', '0'])
             self.assertEqual(code, 0)
-            self.assertIn('-- 摘要：命中 3，返回 3', buffer.getvalue())
+            receipt = json.loads(buffer.getvalue())
+            self.assertEqual(receipt['hits'], 3)
+            self.assertNotIn('alpha one', buffer.getvalue())
+            self.assertTrue(Path(receipt['output']).is_file())
+
+            with contextlib.redirect_stdout(io.StringIO()) as buffer:
+                code = mat.main(['materials', *args, '--max-chars', '1'])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(buffer.getvalue())['sources'], 1)
             patterns.write_text('nothing-matches\n', encoding='utf-8')
             with contextlib.redirect_stdout(io.StringIO()):
-                code = mat.main(['extract', str(root / 'plan.json'), '--task', 'a', '--patterns-file', str(patterns), '--workspace', str(root)])
-            self.assertEqual(code, 3)
+                self.assertEqual(mat.main(['extract', *args, '--patterns-file', str(patterns)]), 3)
             with contextlib.redirect_stdout(io.StringIO()) as buffer:
-                code = mat.main(['materials', str(root / 'plan.json'), '--task', 'nope', '--workspace', str(root)])
-            self.assertEqual(code, 2)
+                self.assertEqual(mat.main(['materials', str(root / 'plan.json'), '--task', 'nope']), 2)
             self.assertIn('unknown task', buffer.getvalue())
 
 

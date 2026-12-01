@@ -56,13 +56,17 @@ class BriefVerifyTests(unittest.TestCase):
         self.assertIn('work/swarm/reports/a.md', text)
         self.assertLess(len(text), 600)
 
-    def test_brief_points_to_packet_rules_slices_and_bounded_search(self):
+    def test_brief_points_to_packet_rules_originals_and_search_index(self):
         text = plan.brief_text(good(), 'a')
         self.assertIn('含成员约定', text)
-        self.assertIn('清单外取证：swarm_materials.py extract --task a', text)
+        self.assertIn('extract work/swarm/plan.json --task a', text)
         self.assertLess(len(text), 600)
         p = good(); p['tasks'][1]['reads'] = ['/x/spec.md#L1-L10']
-        self.assertIn('work/swarm/materials/a-*.md', plan.brief_text(p, 'a'))
+        text = plan.brief_text(p, 'a')
+        self.assertIn('work/swarm/materials/a.sources.json', text)
+        self.assertIn('完整读取原件', text)
+        p['tasks'][3]['reads'] = ['spec.md']
+        self.assertIn('work/swarm/materials/r.sources.json', plan.brief_text(p, 'r'))
         self.assertNotIn('清单外取证', plan.brief_text(p, 'r'))
         p['profiles'] = {'executor': 'swarm-executor'}
         self.assertIn('档案：subagent_type=swarm-executor', plan.brief_text(p, 'a'))
@@ -184,7 +188,7 @@ class ReadingScopeTests(unittest.TestCase):
             self.assertTrue(any('does not exist' in e for e in plan.validate(p)[0]))
             p['tasks'][1]['reads'] = ['spec#x-y']
             self.assertTrue(any('reads entry must be' in e for e in plan.validate(p)[0]))
-            # A path under an upstream task's writes does not exist yet at check time; slicing checks it later.
+            # A path under an upstream task's writes is checked when the source list is prepared.
             p = good(); p['tasks'][0].pop('read_only'); p['tasks'][0]['writes'] = ['docs']
             p['tasks'][1]['reads'] = [str(Path(folder) / 'docs' / 'spec.md')]
             self.assertEqual([e for e in plan.validate(p)[0] if 'reads' in e], [])
@@ -206,14 +210,15 @@ class ReadingScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / plan.MATERIALS_DIR / 'a.scope.log'
             log.parent.mkdir(parents=True)
-            log.write_text('2026-12-01T00:00:00\t3\t2\t9\t1200\t9\tcomplete\n', encoding='utf-8')
+            log.write_text('2026-12-01T00:00:00\t3\t2\t9\t1200\t9\tcomplete\n'
+                           + json.dumps({'hits': 65, 'output': 'a.extract-2.json'}) + '\n', encoding='utf-8')
             previous = os.getcwd()
             os.chdir(folder)
             try:
                 problems, notes = plan.verify(good(), {'members': [{'id': 'r', 'isRoot': True}]})
             finally:
                 os.chdir(previous)
-            self.assertIn('task a: 1 bounded extract call(s), 1200 chars returned', '\n'.join(notes))
+            self.assertIn('task a: 2 search call(s), 65 hits in complete indexes', '\n'.join(notes))
 
 
 class PacketRulesTests(unittest.TestCase):

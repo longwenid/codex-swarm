@@ -6,7 +6,7 @@ A host-agnostic skill for coordinating subagents on work that benefits from clea
 
 Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.6.1 · 2026-12-01.** Documentation only: the reading-scope rules (`reads`, slicing, bounded search, reviewer and coordinator boundaries) moved from the task-planning guide into their own reference, so every file stays readable in one pass; behavior is that of 1.6.0. [Release notes](docs/releases/v1.6.1.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.7.0 · 2026-12-01.** Workers and reviewers read complete source files for their assigned responsibilities. Search indexes every match in the selected sources, and coordinators receive file paths, counts and conclusions. [Release notes](docs/releases/v1.7.0.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 

@@ -39,7 +39,7 @@ class ReleasePackageTests(unittest.TestCase):
     def test_complete_deterministic_archive_ignores_local_data(self):
         for name in ('work/private.json', 'outputs/private.txt', 'archive/old.md',
                      'dist/old.zip', 'tests/__pycache__/private.pyc', '.local-config.json',
-                     '.git/config', '.env', 'token.txt'):
+                     '.git/config', '.env', 'token.txt', '.DS_Store', 'assets/vendor/three/.DS_Store'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('not distributable')
@@ -49,6 +49,7 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertEqual(a['files'], len(release.release_file_names(self.root)))
         manifest = json.loads(Path(a['archive']).with_suffix('.manifest.json').read_text())
         self.assertEqual(set(manifest['files']), set(release.release_file_names(self.root)))
+        self.assertFalse(any(Path(name).name == '.DS_Store' for name in manifest['files']))
         self.assertEqual(manifest['sha256'], a['sha256'])
         self.assertIn('assets/vendor/three/LICENSE', manifest['files'])
         self.assertIn('README.zh-CN.md', manifest['files'])
@@ -64,9 +65,10 @@ class ReleasePackageTests(unittest.TestCase):
                          if line.startswith('!/') and not line.endswith('/')}
         self.assertEqual(allowed_files, declared)
         vendor_files = {p.relative_to(PROJECT).as_posix()
-                        for p in (PROJECT / 'assets/vendor').rglob('*') if p.is_file()}
+                        for p in (PROJECT / 'assets/vendor').rglob('*')
+                        if p.is_file() and p.name != '.DS_Store'}
         self.assertTrue(vendor_files)
-        self.assertTrue(vendor_files <= declared)
+        self.assertEqual(vendor_files - declared, set())
 
     def test_source_handoff_name_and_outer_directory(self):
         result = release.build_release(self.root, Path(self.temp.name) / 'source-export', source=True)

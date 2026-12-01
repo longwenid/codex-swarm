@@ -73,6 +73,19 @@ def workspace_path(value):
     return p.resolve()
 
 
+@contextlib.contextmanager
+def exclusive_file_lock(path):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:  # Windows: byte-range lock; closing the fd releases it
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        yield
+    finally:
+        os.close(fd)
+
+
 class Batch:
     def __init__(self, workspace, run_dir):
         self.workspace = workspace_path(workspace)
@@ -83,16 +96,8 @@ class Batch:
     @contextlib.contextmanager
     def lock(self):
         self.run.mkdir(parents=True, exist_ok=True)
-        lock = confined(self.run, '.batch.lock')
-        fd = os.open(lock, os.O_CREAT | os.O_RDWR | NOFOLLOW, 0o600)
-        try:
-            if fcntl is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            else:  # Windows: byte-range lock; closing the fd releases it
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        with exclusive_file_lock(confined(self.run, '.batch.lock')):
             yield
-        finally:
-            os.close(fd)
 
     def specification(self, name):
         path = confined(self.workspace, name)

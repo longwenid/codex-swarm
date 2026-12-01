@@ -14,7 +14,7 @@
 | 交接 | [bus-handoff.md](bus-handoff.md) | 发布与读取交接文件、投递状态、原生派发、认领与释放 |
 | 协作约定 | [long-tasks.md](long-tasks.md) | 长材料、多阶段任务、低上下文交接与短报 |
 | 协作约定 | [lifecycle.md](lifecycle.md) | 成员复用、职责闭合、复核覆盖、验收范围与工具变更 |
-| 协作约定 | [reading-scope.md](reading-scope.md) | 执行者读取范围的声明、切片、清单外检索与复核者边界 |
+| 协作约定 | [reading-scope.md](reading-scope.md) | 原件清单、完整检索索引与各角色的读取职责 |
 | 批次工具 | [batch-scripts.md](batch-scripts.md) | `swarm_batch.py` 的冻结准备、规格、`context-route` |
 | 批次工具 | [batch-review.md](batch-review.md) | 断点、独立复核绑定、封存回执、用量统计 |
 | 接续 | [natural-batches.md](natural-batches.md) | 自然批次、交接文件与复核、用量评估边界 |

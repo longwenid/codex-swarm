@@ -36,7 +36,7 @@ Swarm 的规则只依赖几项**能力**，不依赖某个具体产品或模型�
 成员默认继承主会话的工具表、技能清单和推理档位：每次请求都要重发这些定义，与任务无关的技能清单也跟着进上下文。支持 `profile` 的宿主可以按角色收窄。ZCode 的档案用 `python <skill-dir>/scripts/swarm_plan.py agents` 安装：
 
 - 默认写入当前项目的 `.zcode/agents/`，`--scope user` 写入 `~/.zcode/agents/`；只覆盖带 swarm-factory 标记的自有文件，`--force` 才替换别的文件，`--no-agents-md` 同时停止向成员注入项目 `AGENTS.md`。
-- `swarm-executor`（Bash、Read、Edit、Write、WebFetch、WebSearch、TodoWrite）与 `swarm-reviewer`（不含 Edit）：正文只复述技能已有的成员约定（读切片、可写范围外只读、报告落盘后回信正文），不再注入技能清单。
+- `swarm-executor`（Bash、Read、Edit、Write、WebFetch、WebSearch、TodoWrite）与 `swarm-reviewer`（不含 Edit）：正文只复述技能已有的成员约定（按职责读完整原件、可写范围外只读、报告落盘后回信），不再注入技能清单。
 - 档案在会话启动时加载：安装后重开会话再派发。在 `plan.json` 顶层写 `profiles: {"executor": "swarm-executor", "reviewer": "swarm-reviewer"}`（或给单个任务写 `profile`），`brief` 会在简报里给出 `subagent_type`，`check` 在档案未安装时报错。
 - 成员因此失去 MCP 工具、向用户提问和等待工具等能力，需要这些能力的任务不要用档案。档案不设推理档位：降档是否省耗尚未实测，按[用量评估边界](natural-batches.md#用量评估边界)先测再定。
 
