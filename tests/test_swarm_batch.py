@@ -15,6 +15,19 @@ batch = importlib.util.module_from_spec(module_spec)
 module_spec.loader.exec_module(batch)
 
 
+def _can_symlink():
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            (Path(folder) / 'l').symlink_to(Path(folder), target_is_directory=True)
+            return True
+        except (OSError, NotImplementedError):
+            return False
+
+
+CAN_SYMLINK = _can_symlink()
+
+
 class BatchTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -372,6 +385,7 @@ class BatchTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 batch.Batch(self.root, name)
 
+    @unittest.skipUnless(CAN_SYMLINK, 'creating symlinks needs extra privileges on this OS')
     def test_run_source_and_candidate_symlinks_rejected(self):
         (self.root / 'link').symlink_to(self.root / 'work', target_is_directory=True)
         with self.assertRaises(ValueError):

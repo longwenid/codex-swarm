@@ -1,14 +1,14 @@
 {
   "name": "swarm-factory",
-  "version": "1.4.2",
+  "version": "1.6.1",
   "channel": "stable",
-  "released": "2026-11-30",
+  "released": "2026-12-01",
   "runtime": {
     "python": ">=3.10",
     "browser": "WebGL",
-    "agents": "Codex native collaboration"
+    "agents": "Any LLM agent host with subagent capabilities (Codex, Antigravity, Claude Code, custom); single-session fallback otherwise"
   },
   "entrypoint": "factory.py",
   "skill": "SKILL.md",
-  "description": "Codex native collaboration skill inspired by the Gemini Swarm workflow, with a local HQ dashboard that opens as soon as it is ready"
+  "description": "Host-agnostic multi-agent collaboration skill inspired by the Gemini Swarm workflow, with a local HQ dashboard and a neutral event feed so any model can join"
 }

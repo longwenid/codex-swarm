@@ -2,15 +2,15 @@
 
 English · [简体中文](README.zh-CN.md)
 
-A skill for coordinating Codex subagents on work that benefits from clear ownership and independent review. Use it to split a feature across modules, investigate several questions in parallel, or have a separate reviewer check a deliverable. **Swarm HQ** is the companion local dashboard.
+A host-agnostic skill for coordinating subagents on work that benefits from clear ownership and independent review. Any LLM agent host can use it: Codex, Antigravity, Claude Code or your own framework. Use it to split a feature across modules, investigate several questions in parallel, or have a separate reviewer check a deliverable. **Swarm HQ** is the companion local dashboard.
 
-Inspired by the Gemini Swarm workflow and built on Codex native subagent, messaging and wait tools.
+Inspired by the Gemini Swarm workflow. The rules depend only on a few capabilities (spawn, wait, message, clean context, shared files), so each host maps its own tools to them; with none of them the skill falls back to a single-session mode.
 
-**Current release · 1.4.2 · 2026-11-30.** This release clarifies ownership and acceptance criteria for project deliverables and supporting tools, aligns evidence formats before parallel work, and scopes rechecks to the changes. Token savings for this release have yet to be measured. [Release notes](docs/releases/v1.4.2.md) · [Changelog](CHANGELOG.md)
+**Current release · 1.6.1 · 2026-12-01.** Documentation only: the reading-scope rules (`reads`, slicing, bounded search, reviewer and coordinator boundaries) moved from the task-planning guide into their own reference, so every file stays readable in one pass; behavior is that of 1.6.0. [Release notes](docs/releases/v1.6.1.md) · [Changelog](CHANGELOG.md)
 
 ## Install and use
 
-You need **Python 3.10+** and Git. Collaboration requires Codex native subagent tools. The dashboard reads local Codex session records and uses bundled Three.js. Its 3D view requires a WebGL-capable browser.
+You need **Python 3.10+** and Git. Collaboration needs the host's subagent tools, or the single-session fallback. The dashboard reads Codex session logs or a host-neutral event feed and uses bundled Three.js. Its 3D view requires a WebGL-capable browser.
 
 Clone the repository outside the skill discovery directories. The installer creates a snapshot from the release allowlist and points the local `swarm` skill to it. Run the installer again after updating the source.
 
@@ -19,7 +19,7 @@ git clone 'https://github.com/<owner>/<repo>.git' /path/to/skills/swarm-factory
 python3 /path/to/skills/swarm-factory/tools/package_release.py --install-local
 ```
 
-In Codex, invoke the skill with `$swarm`.
+Invoke the skill with your host's skill mechanism (in Codex, `$swarm`). Other hosts: point the coordinator at `SKILL.md` and map the tools with the [host adapters](references/host-adapters.md).
 
 ```text
 $swarm Implement this feature, split independent work, and review the deliverables before handoff.
@@ -27,23 +27,31 @@ $swarm Investigate these questions and save a report with supporting evidence.
 $swarm Open the dashboard.
 ```
 
+## Supported hosts
+
+| Capability | Codex | Antigravity | Claude Code | Other |
+| --- | --- | --- | --- | --- |
+| Spawn and wait | `spawn_agent`, `wait_agent` | `invoke_subagent` | Task tool | framework subagents |
+| Progress for the dashboard | session logs | event feed | event feed | event feed |
+
+The examples are illustrative; use whatever tools your host provides. Non-Codex hosts report progress with `scripts/swarm_events.py`, and the board reads it with `--source events`. [Host adapters](references/host-adapters.md) · [Event protocol](references/event-protocol.md) · [Single-session mode](references/solo-mode.md)
+
 ## How collaboration works
 
-1. **Assign work.** The main chat chooses workers based on dependencies and file ownership and arranges independent review around the agreed acceptance criteria.
-2. **Hand off evidence.** Workers save complete deliverables and reports to files. The main chat waits for native events and handles decisions, blockers and completion using short updates and file paths.
-3. **Review the current version.** Independent reviewers read the actual materials. After a revision, the original reviewer rechecks the affected scope and binds their approval to the current version.
+1. **Plan the split.** Before the first dispatch, the main chat clarifies the goal and acceptance criteria, cuts tasks by deliverable, orders them into dependency waves, declares every stage up front and checks the plan with `scripts/swarm_plan.py`. [Task planning guide](references/task-planning.md)
+2. **Assign work.** The main chat chooses workers based on dependencies and file ownership and arranges independent review around the agreed acceptance criteria.
+3. **Hand off evidence.** Workers save complete deliverables and reports to files. The main chat waits for native events and handles decisions, blockers and completion using short updates and file paths.
+4. **Review the current version.** Independent reviewers read the actual materials. After a revision, the original reviewer rechecks the affected scope and binds their approval to the current version.
 
-The detailed workflow covers teammate reuse, event waits, safe handoffs and usage accounting. Optional batch scripts can freeze inputs, bind reviews to a version and seal deliverables. [Skill instructions](SKILL.md) · [Batch commands](references/shared-board.md#固定批次脚本)
+The detailed workflow covers teammate reuse, event waits, safe handoffs and usage accounting. Optional batch scripts can freeze inputs, bind reviews to a version and seal deliverables. [Skill instructions](SKILL.md) · [Batch commands](references/batch-scripts.md#固定批次脚本)
 
 ## Swarm HQ dashboard
 
-Swarm HQ shows activity, members, relationships and the shared message board for a selected Codex chat and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
+Swarm HQ shows activity, members, relationships and the shared message board for a selected session and its subagents. The pixel office lays out the coordinator first, followed by one room per workflow stage. Workstations stay available for reuse when a member leaves.
 
-The dashboard starts or reuses a local service when collaboration begins and opens once the service is ready. The screenshots show the primarily Chinese interface using isolated sample members and messages. [Dashboard guide](references/dashboard.md)
+The dashboard starts or reuses a local service when collaboration begins and opens once the service is ready. The screenshot comes from a real collaboration and shows only stage names and member states, no message text. The interface is primarily Chinese. [Dashboard guide](references/dashboard.md)
 
-![Illustrative Swarm HQ stage rooms](docs/images/factory-overview.jpg)
-
-![Illustrative shared board and delivery states](docs/images/shared-board.jpg)
+![Swarm HQ pixel office scene](docs/images/factory-overview.jpg)
 
 ### Start the dashboard manually
 
@@ -71,7 +79,7 @@ Use the actual main chat ID and open the URL printed by the service. The default
 
 ## Development and release
 
-Run the core checks from the repository root. The layout check also requires Node.js.
+Run the core checks from the repository root. The layout check also requires Node.js. On Windows use `python` in place of `python3`.
 
 ```sh
 python3 factory.py --version
@@ -83,4 +91,4 @@ node tests/office-layout.mjs
 
 The checks cover packaging, batch consistency, stage assignment and office geometry. The publishing guide covers optional browser checks, packaging and release steps. [Publishing guide](PUBLISHING.md)
 
-A project license is still pending. The bundled **Three.js 0.187.0** is distributed under its MIT license. [Third-party notices](THIRD_PARTY_NOTICES.md)
+This project is distributed under the **Apache License 2.0** (see [LICENSE](LICENSE)). The bundled **Three.js 0.187.0** is distributed under its MIT license. [Third-party notices](THIRD_PARTY_NOTICES.md)

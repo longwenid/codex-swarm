@@ -2,15 +2,15 @@
 
 [English](README.md) · 简体中文
 
-一个使用 Codex 原生子 agent 分工和独立复核的 Skill。适合跨模块开发、多条线索并行调查，以及需要单独审阅的交付任务。**Swarm HQ 像素公司**是配套的本机看板。
+一个与宿主无关的 Skill，用子 agent 分工并独立复核；任何大模型或 agent 宿主都可以接入，包括 Codex、Antigravity、Claude Code 和自研框架。适合跨模块开发、多条线索并行调查，以及需要单独审阅的交付任务。**Swarm HQ 像素公司**是配套的本机看板。
 
-协作设计以 Gemini Swarm 为蓝本，实际执行使用 Codex 自身的子 agent、消息和等待工具。
+协作设计以 Gemini Swarm 为蓝本。规则只依赖几项能力（派发、等待、消息、干净上下文、共享文件），各宿主把自己的工具映射过来即可；完全没有这些能力时退回单会话模式。
 
-**当前版本 · 1.4.2 · 2026-11-30。** 本版明确业务产物与辅助工具的职责及验收范围，在并行工作前对齐证据格式，并按变更影响安排复验。本版降耗效果尚未实测。[发布说明](docs/releases/v1.4.2.md) · [版本记录](CHANGELOG.md)
+**当前版本 · 1.6.1 · 2026-12-01。** 仅文档调整：读取范围的规则（`reads` 声明、切片、有界检索、复核者与协调者的边界）从任务拆分指南拆成独立的参考文件，每个文件仍能一次读完；行为与 1.6.0 相同。[发布说明](docs/releases/v1.6.1.md) · [版本记录](CHANGELOG.md)
 
 ## 安装与使用
 
-准备 **Python 3.10+** 和 Git。协作需要 Codex 原生子 agent 工具。看板读取本机 Codex 会话记录，Three.js 随项目提供。三维画面需要支持 WebGL 的浏览器。
+准备 **Python 3.10+** 和 Git。协作需要宿主的子 agent 工具，或使用单会话降级模式。看板读取 Codex 会话日志或宿主无关的事件流，Three.js 随项目提供。三维画面需要支持 WebGL 的浏览器。
 
 在技能发现目录之外克隆仓库。安装命令按发布白名单生成快照，并让本机的 `swarm` 技能指向该快照。更新源码后重新执行安装命令即可。
 
@@ -19,7 +19,7 @@ git clone 'https://github.com/<owner>/<repo>.git' /path/to/skills/swarm-factory
 python3 /path/to/skills/swarm-factory/tools/package_release.py --install-local
 ```
 
-在 Codex 中用 `$swarm` 调用。
+用宿主的技能机制调用（Codex 中是 `$swarm`）。其他宿主：让协调者读取 `SKILL.md`，并按[宿主适配](references/host-adapters.md)映射工具。
 
 ```text
 $swarm 实现这个功能，拆分可独立完成的工作，并在交付前独立复核产物。
@@ -27,23 +27,31 @@ $swarm 分别调查这些问题，保存报告和支持结论的证据。
 $swarm 打开看板。
 ```
 
+## 支持的宿主
+
+| 能力 | Codex | Antigravity | Claude Code | 其他 |
+| --- | --- | --- | --- | --- |
+| 派发与等待 | `spawn_agent`、`wait_agent` | `invoke_subagent` | Task 工具 | 框架自带子 agent |
+| 看板进度 | 会话日志 | 事件流 | 事件流 | 事件流 |
+
+表中只是示例，以宿主实际提供的工具为准。非 Codex 宿主用 `scripts/swarm_events.py` 上报进度，看板用 `--source events` 读取。[宿主适配](references/host-adapters.md) · [事件协议](references/event-protocol.md) · [单会话模式](references/solo-mode.md)
+
 ## 协作流程
 
-1. **确定分工。** 主会话按任务依赖和文件所有权选择执行者，再按约定的验收标准安排独立复核。
-2. **通过文件交接。** 执行者将完整产物和报告写入文件。主会话等待原生事件，通过短回报和证据路径处理决定、阻塞与完成。
-3. **复核当前版本。** 独立复核者读取实际材料。产物修订后，由原复核者检查受影响范围，并将批准绑定到当前版本。
+1. **拆分计划。** 首次派发前，主会话澄清目标与验收，按产物切分任务、排出依赖波次、先声明全部环节，并用 `scripts/swarm_plan.py` 校验计划。[任务拆分指南](references/task-planning.md)
+2. **确定分工。** 主会话按任务依赖和文件所有权选择执行者，再按约定的验收标准安排独立复核。
+3. **通过文件交接。** 执行者将完整产物和报告写入文件。主会话等待原生事件，通过短回报和证据路径处理决定、阻塞与完成。
+4. **复核当前版本。** 独立复核者读取实际材料。产物修订后，由原复核者检查受影响范围，并将批准绑定到当前版本。
 
-成员复用、事件等待、安全接续和用量核算见技能说明。固定批次脚本可按需冻结输入、绑定复核版本和封存产物。[技能说明](SKILL.md) · [批次命令](references/shared-board.md#固定批次脚本)
+成员复用、事件等待、安全接续和用量核算见技能说明。固定批次脚本可按需冻结输入、绑定复核版本和封存产物。[技能说明](SKILL.md) · [批次命令](references/batch-scripts.md#固定批次脚本)
 
 ## Swarm HQ 看板
 
-Swarm HQ 展示选定 Codex 聊天及其子 agent 的成员、活动、关系和共享消息板。像素公司首格是主控，每个工作环节各占一间房。成员离开后，工位可供后续成员复用。
+Swarm HQ 展示选定会话及其子 agent 的成员、活动、关系和共享消息板。像素公司首格是主控，每个工作环节各占一间房。成员离开后，工位可供后续成员复用。
 
-协作开始时启动或复用本机看板，服务就绪后打开一次。以下截图使用隔离的示意成员与消息，界面以中文为主。[看板指南](references/dashboard.md)
+协作开始时启动或复用本机看板，服务就绪后打开一次。截图取自一次真实协作，只显示环节名与成员状态，不含消息正文。界面以中文为主。[看板指南](references/dashboard.md)
 
-![Swarm HQ 环节房间示意](docs/images/factory-overview.jpg)
-
-![共享消息板与交付状态示意](docs/images/shared-board.jpg)
+![Swarm HQ 像素公司场景](docs/images/factory-overview.jpg)
 
 ### 手动启动看板
 
@@ -71,7 +79,7 @@ python3 /path/to/skills/swarm-factory/scripts/swarm_board.py serve \
 
 ## 开发与发布
 
-在仓库根目录运行核心检查。布局检查另需 Node.js。
+在仓库根目录运行核心检查。布局检查另需 Node.js。Windows 上用 `python` 代替 `python3`。
 
 ```sh
 python3 factory.py --version
@@ -83,4 +91,4 @@ node tests/office-layout.mjs
 
 检查覆盖打包、批次一致性、环节归属和看板布局。可选浏览器检查、打包与发布步骤见[发布指南](PUBLISHING.md)。
 
-项目级许可证待确定。随附的 **Three.js 0.187.0** 采用 MIT 许可。[第三方说明](THIRD_PARTY_NOTICES.md)
+本项目采用 **Apache License 2.0** 发布（见 [LICENSE](LICENSE)）。随附的 **Three.js 0.187.0** 采用 MIT 许可。[第三方说明](THIRD_PARTY_NOTICES.md)

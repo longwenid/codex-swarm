@@ -11,12 +11,12 @@
 
 ## Project license / 项目许可
 
-The project license is pending. `LICENSE.example` is a candidate MIT template. The project owner must confirm publication rights and select a license before public release. [License candidate](LICENSE.example) · [OSI MIT template](https://opensource.org/license/mit) · [Publishing guide](PUBLISHING.md)
+The project is distributed under the **Apache License 2.0**; the official text ships as the [LICENSE](LICENSE) file. Three.js remains covered by its own MIT license, bundled independently with its components.
 
-项目级许可证待确定。`LICENSE.example` 是 MIT 候选模板。公开发布前，项目所有者须确认发布权并选定许可证。Three.js 的 MIT 许可随其组件独立保留。
+项目采用 Apache License 2.0 发布，正式文本随源码提供于 [LICENSE](LICENSE) 文件。Three.js 的 MIT 许可随其组件独立保留。[发布指南](PUBLISHING.md)
 
 ## Inspiration and development tools / 设计来源与开发工具
 
-Swarm Factory is an independent implementation inspired by the Gemini Swarm workflow. Execution uses Codex native subagents. Python, Node.js, browsers and optional Playwright are installed separately.
+Swarm Factory is an independent implementation inspired by the Gemini Swarm workflow. Execution uses the native subagent tools of the host (for example Codex, Antigravity or Claude Code); progress can come from Codex session logs or a host-neutral event feed. Python, Node.js, browsers and optional Playwright are installed separately.
 
-Swarm Factory 是以 Gemini Swarm 工作流为设计参考的独立实现，执行使用 Codex 原生子 agent。Python、Node.js、浏览器和可选的 Playwright 由使用者另行安装。
+Swarm Factory 是以 Gemini Swarm 工作流为设计参考的独立实现，执行使用宿主的原生子 agent 工具（如 Codex、Antigravity、Claude Code），进度可来自 Codex 会话日志或宿主无关的事件流。Python、Node.js、浏览器和可选的 Playwright 由使用者另行安装。

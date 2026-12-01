@@ -4,16 +4,21 @@ import argparse
 import importlib.util
 import hashlib
 import json
+import os
 import re
+import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 ASSET = Path(__file__).resolve().parents[1] / 'assets' / 'board.html'
 COUNTERS = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'total_tokens')
+ZCODE_DB = Path.home() / '.zcode' / 'cli' / 'db' / 'db.sqlite'
+# `swarm_plan.py brief` puts "任务 <task id>（<role>）：" first, and ZCode titles a subagent by its first input.
+TASK_TITLE = re.compile(r'^\s*任务\s+(.+?)\s*[（(]')
 
 
 def sibling(name):
@@ -44,7 +49,7 @@ def timestamp(value):
 
 def metadata(path):
     try:
-        with path.open() as stream:
+        with path.open(encoding='utf-8') as stream:
             row = json.loads(stream.readline())
         if not isinstance(row, dict) or row.get('type') != 'session_meta':
             return None
@@ -258,7 +263,32 @@ class Session:
                 self.member['lastActiveAt'] = row['timestamp']
 
 
+def make_delta(old, new, base, revision):
+    """Differences between two board snapshots; clients apply them on top of revision `base`."""
+    bulky = ('members', 'posts', 'edges')
+    delta = {'base': base, 'revision': revision,
+             'set': {key: value for key, value in new.items() if key not in bulky and old.get(key) != value},
+             'unset': [key for key in old if key not in new and key not in bulky]}
+    old_members = {member['id']: member for member in old.get('members', [])}
+    delta['members'] = {'upsert': [member for member in new.get('members', []) if old_members.get(member['id']) != member],
+                        'order': [member['id'] for member in new.get('members', [])]}
+    old_posts, new_posts = old.get('posts', []), new.get('posts', [])
+    ids = {post['id']: index for index, post in enumerate(old_posts)}
+    drop = ids.get(new_posts[0]['id']) if new_posts else None
+    if new_posts and drop is not None and new_posts[:len(old_posts) - drop] == old_posts[drop:]:
+        delta['posts'] = {'drop': drop, 'add': new_posts[len(old_posts) - drop:]}
+    elif not new_posts and not old_posts:
+        delta['posts'] = {'drop': 0, 'add': []}
+    else:
+        delta['posts'] = {'full': new_posts}
+    if old.get('edges') != new.get('edges'):
+        delta['edges'] = new.get('edges', [])
+    return delta
+
+
 class Board:
+    source_label = 'Codex 本地运行记录'
+
     def __init__(self, sessions_dir, thread_id, since=None, workspace=None):
         self.sessions_dir, self.thread_id, self.workspace = Path(sessions_dir), thread_id, workspace
         self.since = timestamp(since) if since else 0
@@ -270,6 +300,21 @@ class Board:
         self.usage_key = None
         self.usage_counts = {}
         self.revision, self.digest, self.state = 0, '', {}
+        self.state_json = '{}'
+        self.delta_json = None
+
+    def brief_state(self):
+        """Compact snapshot for coordinators: no posts, edges or per-member usage detail."""
+        with self.condition:
+            state = self.state
+        keys = ('id', 'name', 'nickname', 'path', 'status', 'employment', 'stageId', 'stageTitle', 'isRoot', 'parentId')
+        shared = state.get('sharedBoard') or {}
+        return {'version': state.get('version'), 'runId': state.get('runId'), 'since': state.get('since'), 'updatedAt': state.get('updatedAt'),
+                'members': [{key: member.get(key) for key in keys} for member in state.get('members', [])],
+                'stages': state.get('stages', []), 'totals': state.get('totals', {}),
+                'sharedBoard': {'enabled': shared.get('enabled'), 'pending': shared.get('pending'), 'membersFile': shared.get('membersFile'),
+                                'bridge': (shared.get('bridge') or {}).get('status')},
+                'warnings': state.get('warnings', [])}
 
     def discover(self):
         for path in self.sessions_dir.glob('*/*/*/*.jsonl'):
@@ -283,7 +328,7 @@ class Board:
             raise ValueError('找不到指定 Codex chat 的本地运行记录')
         if not self.explicit_since and not self.sessions:
             latest = root['at']
-            with root['file'].open() as stream:
+            with root['file'].open(encoding='utf-8') as stream:
                 for line in stream:
                     try:
                         event = json.loads(line)
@@ -336,6 +381,10 @@ class Board:
     def annotations(self):
         return self.bus.read_dashboard_members() if self.bus else {}
 
+    def host_usage(self):
+        """Counters the host recorded itself, keyed by member id; None when the source has none."""
+        return None
+
     def _refresh(self):
         self.discover()
         for session in self.sessions.values():
@@ -350,6 +399,7 @@ class Board:
                     active.add(ident)
                     ident = self.sessions[ident].meta['parent']
         counts = self.authoritative_counts()
+        host = self.host_usage()
         for ident in active:
             session = self.sessions[ident]
             member = dict(session.member)
@@ -358,6 +408,12 @@ class Board:
             member['usageSource'] = ('incomplete' if ident in self.incomplete_members else 'responses' if session.has_authority
                                      else 'estimate' if member['turns'] else 'no_activity')
             member['path'] = session.meta['path']
+            if getattr(session, 'usage_source', None):
+                member['usageSource'] = session.usage_source
+            if host and ident in host['counts']:
+                # What the host recorded is authoritative and replaces any estimate from usage events.
+                member.update(host['counts'][ident])
+                member['usageSource'] = 'responses'
             members.append(member)
         members.sort(key=lambda member: (not member['isRoot'], member['startedAt'], member['name']))
         stages = assign_stages(members, annotations)
@@ -399,20 +455,30 @@ class Board:
             if heartbeat:
                 bridge = {**heartbeat, 'message': '会话唤醒桥在线；提及将提交给协调者进行原生派发。'}
         state = dict(version=1, title='Swarm', runId=self.thread_id, workspace=Path(self.workspace or '').name or '本地工作区',
-                     since=datetime.fromtimestamp(self.since, timezone.utc).isoformat(), source='Codex 本地运行记录', readOnly=not bool(self.bus),
+                     since=datetime.fromtimestamp(self.since, timezone.utc).isoformat(), source=self.source_label, readOnly=not bool(self.bus),
                      members=members, stages=stages, posts=posts[-500:], edges=[dict(source=a, target=b, count=count, kind=kind) for (a, b, kind), count in edges.items()],
                      totals=totals, sharedBoard={'enabled': bool(self.bus), 'bridge': bridge, 'pending': len(self.bus.pending_wakes(include_text=False)) if self.bus else 0,
                                                'root': str(self.bus.root) if self.bus else None,
                                                'membersFile': str(self.bus.dashboard_members_file) if self.bus else None},
                      warnings=['原生加密消息仅显示元数据；共享板消息及交接文件对本团队可见。'])
+        if host:
+            state['usageSource'], state['warnings'] = host['source'], state['warnings'] + host['notes']
         if totals['usageEstimated']:
             state['warnings'].append('部分成员只有快照或响应记录不完整，所示用量含估算或缺项。')
         digest = hashlib.sha256(json.dumps(state, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if digest != self.digest:
             state['updatedAt'] = now()
             with self.condition:
-                self.state, self.digest = state, digest
+                previous = self.state
                 self.revision += 1
+                self.state, self.digest = state, digest
+                self.state_json = json.dumps({**state, 'revision': self.revision}, ensure_ascii=False)
+                # A delta is only worth sending when it is clearly smaller than the full snapshot.
+                self.delta_json = None
+                if previous and self.revision > 1:
+                    candidate = json.dumps(make_delta(previous, state, self.revision - 1, self.revision), ensure_ascii=False)
+                    if len(candidate) < 0.8 * len(self.state_json):
+                        self.delta_json = candidate
                 self.condition.notify_all()
 
     def watch(self):
@@ -422,6 +488,238 @@ class Board:
             except (OSError, ValueError):
                 # Preserve the last good snapshot during partial writes or filesystem changes.
                 pass
+
+
+STATUS_TEXT = {'working': '正在处理任务', 'waiting': '等待中', 'completed': '当前任务已完成',
+               'stopped': '执行已中止', 'error': '运行记录报告错误'}
+POST_KINDS = {'message', 'assignment', 'result', 'tool', 'status'}
+
+
+def same_directory(path):
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def plan_owners(workspace):
+    """task id -> owner from the coordinator's plan, so a member with several tasks gets all of their usage."""
+    try:
+        plan = json.loads((Path(workspace) / 'work' / 'swarm' / 'plan.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return {}
+    tasks = plan.get('tasks') if isinstance(plan, dict) else None
+    if not isinstance(tasks, list):
+        return {}
+    return {str(task['id']).lower(): str(task['owner']) for task in tasks
+            if isinstance(task, dict) and isinstance(task.get('id'), str) and isinstance(task.get('owner'), str)}
+
+
+class ZCodeUsage:
+    """Model-API token counters of one ZCode session tree, read from ZCode's local usage tables.
+
+    The event feed stays authoritative for members; this only attaches their usage, read-only.
+    Nothing is read beyond session ancestry, titles and per-request counters: never messages,
+    prompts or request bodies. The root of the query carries the workspace test, so no read can
+    ever attribute another workspace's session.
+    """
+
+    SESSION_USAGE = '''
+        WITH RECURSIVE tree(id, parent, title, depth) AS (
+            SELECT id, parent_id, title, 0 FROM session
+            WHERE id = ? AND (directory = ? COLLATE NOCASE OR path = ? COLLATE NOCASE)
+            UNION ALL
+            SELECT s.id, s.parent_id, s.title, t.depth + 1 FROM session s JOIN tree t ON s.parent_id = t.id
+            WHERE t.depth < 16
+        )
+        SELECT t.id, t.parent, t.title, COUNT(m.id),
+               COALESCE(SUM(m.input_tokens), 0), COALESCE(SUM(m.cache_read_input_tokens), 0),
+               COALESCE(SUM(m.output_tokens), 0)
+        FROM tree t LEFT JOIN model_usage m
+             ON m.session_id = t.id AND m.status = 'completed' AND (m.started_at IS NULL OR m.started_at >= ?)
+        GROUP BY t.id'''
+
+    def __init__(self, session_id, workspace, db=None):
+        self.session_id, self.workspace, self.db = session_id, workspace, Path(db or ZCODE_DB)
+        self.folder = os.path.abspath(str(workspace or ''))
+        self.problem = None
+
+    def query(self, sql, params):
+        # mode=ro never creates or changes the database ZCode is still writing to.
+        connection = sqlite3.connect('file:' + quote(self.db.as_posix(), safe=':/') + '?mode=ro', uri=True, timeout=2)
+        try:
+            return connection.execute(sql, params).fetchall()
+        finally:
+            connection.close()
+
+    def check(self):
+        """'ok', 'mismatch' (not a session of this workspace) or 'unavailable'; `problem` explains the latter two."""
+        try:
+            row = self.query('SELECT directory, path FROM session WHERE id = ?', (self.session_id,))[0]
+        except IndexError:
+            self.problem = 'ZCode 本地记录中没有这个会话'
+            return 'mismatch'
+        except sqlite3.Error as exc:
+            self.problem = f'ZCode 用量库不可用（{type(exc).__name__}）'
+            return 'unavailable'
+        if not any(same_directory(path) == same_directory(self.workspace) for path in row if path):
+            self.problem = '该 ZCode 会话不属于本工作区'
+            return 'mismatch'
+        return 'ok'
+
+    def read(self, since_ms):
+        """(session, parent, title, calls, input, cached, output) for the session and every descendant; empty unless it is one of this workspace."""
+        return [(row[0], row[1], row[2], *(int(value) for value in row[3:]))
+                for row in self.query(self.SESSION_USAGE, (self.session_id, self.folder, self.folder, since_ms))]
+
+
+class EventSession(Session):
+    """A member fed by the host-neutral event feed instead of a Codex session log."""
+
+    def read(self):
+        pass
+
+
+class EventBoard(Board):
+    """Board whose members come from an append-only events.jsonl (references/event-protocol.md).
+
+    Any model or agent host can feed it with scripts/swarm_events.py; no Codex logs are needed.
+    """
+    source_label = '宿主事件流'
+
+    def __init__(self, events_file, thread_id, since=None, workspace=None, zcode_usage=None, notes=()):
+        super().__init__(Path(events_file).parent, thread_id, since, workspace)
+        self.events_file = Path(events_file)
+        self.event_offset = 0
+        self.since = timestamp(since) if since else 0
+        self.zcode_usage, self.host_state, self.notes = zcode_usage, None, list(notes)
+
+    def _ensure(self, ident, parent, row, at):
+        session = self.sessions.get(ident)
+        if session:
+            return session
+        parent_session = self.sessions.get(parent) if parent else None
+        name = str(row.get('name') or ident)[:60]
+        if not parent:
+            path = '/root'
+        else:
+            path = str(row.get('path') or ((parent_session.meta['path'] if parent_session else '/root') + '/' + name))[:200]
+        meta = {'id': ident, 'parent': parent or None, 'path': path, 'nickname': str(row.get('nickname') or '')[:40],
+                'cwd': str(self.workspace or ''), 'at': at, 'file': self.events_file}
+        session = EventSession(meta, self.since)
+        session.member['name'] = name if parent else 'root'
+        self.sessions[ident] = session
+        return session
+
+    def discover(self):
+        try:
+            size = self.events_file.stat().st_size
+        except OSError:
+            size = 0
+        if size < self.event_offset:
+            self.sessions.clear()
+            self.event_offset = 0
+        if self.thread_id not in self.sessions:
+            self._ensure(self.thread_id, None, {'name': 'root'}, now())
+        try:
+            with self.events_file.open('rb') as stream:
+                stream.seek(self.event_offset)
+                while True:
+                    line = stream.readline()
+                    if not line or not line.endswith(b'\n'):
+                        break
+                    self.event_offset = stream.tell()
+                    try:
+                        self.apply_event(json.loads(line))
+                    except (ValueError, TypeError, KeyError, AttributeError):
+                        continue
+        except OSError:
+            pass
+
+    def apply_event(self, row):
+        kind, ident = row.get('type'), str(row.get('id') or '')
+        if not ident or not isinstance(kind, str):
+            return
+        at = row.get('ts') if isinstance(row.get('ts'), str) else now()
+        if kind == 'member':
+            parent = None if ident == self.thread_id else str(row.get('parent') or self.thread_id)
+            session = self._ensure(ident, parent, row, at)
+            member = session.member
+            for key, limit in (('name', 60), ('nickname', 40), ('role', 20), ('model', 80), ('effort', 20)):
+                if isinstance(row.get(key), str) and row[key]:
+                    member[key] = row[key][:limit]
+            if isinstance(row.get('brief'), str):
+                member['brief'] = row['brief'][:500]
+            session.window_activity = True
+            return
+        session = self.sessions.get(ident) or self._ensure(ident, None if ident == self.thread_id else self.thread_id, {'name': ident}, at)
+        session.window_activity, session.offset = True, self.event_offset
+        member, stamp = session.member, {'timestamp': at}
+        if kind == 'status' and row.get('status') in STATUS_TEXT:
+            member['status'] = row['status']
+            member['currentTask'] = str(row.get('task') or STATUS_TEXT[row['status']])[:150]
+            member['lastActiveAt'] = at
+            session.post(stamp, 'status', member['currentTask'])
+        elif kind == 'message':
+            targets = [str(item) for item in row['to']] if isinstance(row.get('to'), list) else []
+            post_kind = row.get('kind') if row.get('kind') in POST_KINDS else 'message'
+            session.post(stamp, post_kind, str(row.get('text') or '')[:5000], targets)
+            member['lastActiveAt'] = at
+        elif kind == 'usage':
+            changed = False
+            for key, source in (('inputTokens', 'input'), ('cachedInputTokens', 'cached'), ('outputTokens', 'output'), ('turns', 'turns')):
+                if isinstance(row.get(source), int) and row[source] >= 0:
+                    member[key] = row[source]
+                    changed = True
+            if changed:
+                # provider = reported by the model API; anything else is an estimate and is flagged on the board
+                session.usage_source = 'responses' if row.get('source') == 'provider' else 'estimate'
+
+    def host_usage(self):
+        usage = self.zcode_usage
+        if usage is None:
+            return None
+        try:
+            rows = usage.read(int(self.since * 1000))
+        except sqlite3.Error:
+            # Keep the last good counters and say so; the next refresh reads again.
+            lagged = 'ZCode 用量记录暂时读不到，所示用量可能滞后。'
+            return {**(self.host_state or {'source': 'zcode', 'counts': {}}), 'notes': self.notes + [lagged]}
+        aliases = {}
+        for ident, session in self.sessions.items():
+            for alias in (ident, session.member['name'], session.member['nickname'], session.meta['path'].rsplit('/', 1)[-1]):
+                if alias:
+                    aliases.setdefault(str(alias).lower(), ident)
+        owners = plan_owners(self.workspace)
+        parent_of = {row[0]: row[1] for row in rows}
+        owner_of = {usage.session_id: self.thread_id}
+        for session_id, parent, title, *_ in rows:
+            name = TASK_TITLE.match(str(title or ''))
+            key = name[1].lower() if name else ''
+            member = aliases.get(key) or aliases.get(owners.get(key, '').lower())
+            if member:
+                owner_of[session_id] = member
+        declared = set(owner_of)
+        for _ in range(17):
+            # A nested subagent belongs to the nearest ancestor that is a member ...
+            for session_id, parent in parent_of.items():
+                if session_id not in owner_of and parent in owner_of:
+                    owner_of[session_id] = owner_of[parent]
+        # ... and whatever the coordinator spawned outside the plan is the coordinator's own cost.
+        owner_of.update((session_id, self.thread_id) for session_id in parent_of if session_id not in owner_of)
+        counts, helpers = {}, [0, 0, 0]
+        for session_id, parent, title, calls, input_tokens, cached, output in rows:
+            entry = counts.setdefault(owner_of[session_id], dict(inputTokens=0, cachedInputTokens=0, outputTokens=0, turns=0))
+            entry['inputTokens'], entry['cachedInputTokens'], entry['outputTokens'], entry['turns'] = (
+                entry['inputTokens'] + input_tokens, entry['cachedInputTokens'] + cached,
+                entry['outputTokens'] + output, entry['turns'] + calls)
+            if calls and session_id not in declared and owner_of[session_id] == self.thread_id:
+                helpers[0], helpers[1], helpers[2] = helpers[0] + 1, helpers[1] + calls, helpers[2] + input_tokens + output
+        notes = list(self.notes)
+        if not rows:
+            notes.append('未读取 ZCode 用量：该 ZCode 会话不属于本工作区或没有记录；需要时用 --zcode-session 指定会话。')
+        if helpers[0]:
+            notes.append(f"协调者派生的 {helpers[0]} 个子会话未对应到成员（{helpers[1]} 次请求，{helpers[2]} token），用量已计入主控。")
+        self.host_state = {'source': 'zcode', 'notes': notes,
+                           'counts': {ident: value for ident, value in counts.items() if ident in self.sessions}}
+        return self.host_state
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -467,6 +765,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         static_files = {
             '/assets/company.js': ('company.js', 'text/javascript; charset=utf-8'),
             '/assets/office-layout.js': ('office-layout.js', 'text/javascript; charset=utf-8'),
+            '/assets/office-styles.js': ('office-styles.js', 'text/javascript; charset=utf-8'),
+            '/assets/office-props.js': ('office-props.js', 'text/javascript; charset=utf-8'),
+            '/assets/office-actor.js': ('office-actor.js', 'text/javascript; charset=utf-8'),
             '/assets/vendor/three/three.module.js': ('vendor/three/three.module.js', 'text/javascript; charset=utf-8'),
             '/assets/vendor/three/three.core.js': ('vendor/three/three.core.js', 'text/javascript; charset=utf-8'),
             '/assets/vendor/three/addons/controls/OrbitControls.js': ('vendor/three/addons/controls/OrbitControls.js', 'text/javascript; charset=utf-8'),
@@ -489,8 +790,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_headers(200, 'text/html; charset=utf-8', len(body))
             self.wfile.write(body)
         elif route == '/api/state':
-            with self.server.board.condition:
-                body = json.dumps(self.server.board.state, ensure_ascii=False).encode()
+            if parse_qs(urlsplit(self.path).query).get('brief') == ['1']:
+                body = json.dumps(self.server.board.brief_state(), ensure_ascii=False).encode()
+            else:
+                with self.server.board.condition:
+                    body = self.server.board.state_json.encode()
             self.send_headers(200, 'application/json; charset=utf-8', len(body))
             self.wfile.write(body)
         elif route.startswith('/api/board/file/'):
@@ -512,15 +816,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             last = -1
             try:
                 while not self.server.board.closed.is_set():
+                    event = 'state'
                     with self.server.board.condition:
-                        if last == self.server.board.revision:
-                            self.server.board.condition.wait(timeout=10)
-                        if last != self.server.board.revision:
-                            data = json.dumps(self.server.board.state, ensure_ascii=False)
-                            last = self.server.board.revision
+                        board = self.server.board
+                        if last == board.revision:
+                            board.condition.wait(timeout=10)
+                        if last != board.revision:
+                            # Only the immediately following revision can use the delta; anyone behind gets the full state.
+                            if last == board.revision - 1 and board.delta_json:
+                                event, data = 'delta', board.delta_json
+                            else:
+                                data = board.state_json
+                            last = board.revision
                         else:
                             data = None
-                    self.wfile.write((f'event: state\ndata: {data}\n\n' if data is not None else ': heartbeat\n\n').encode())
+                    self.wfile.write((f'event: {event}\ndata: {data}\n\n' if data is not None else ': heartbeat\n\n').encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
@@ -570,19 +880,44 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['serve'])
     parser.add_argument('--workspace', default=str(Path.cwd()))
+    parser.add_argument('--source', choices=['codex', 'events'], default='codex',
+                        help='codex: read Codex session logs; events: read the host-neutral events.jsonl')
+    parser.add_argument('--events-file', help='events source: path of events.jsonl (default <workspace>/work/swarm/events.jsonl)')
+    parser.add_argument('--zcode-session', help='events source: ZCode session whose recorded usage fills the token counters '
+                        '(default: $ZCODE_SESSION_ID when it was opened in this workspace)')
+    parser.add_argument('--usage', choices=['zcode', 'events'], default='zcode',
+                        help='events source: zcode reads token counters from that ZCode session and trusts usage events '
+                             'only for members it does not cover; events trusts usage events alone')
     parser.add_argument('--sessions-dir', default=str(Path.home() / '.codex/sessions'))
     parser.add_argument('--thread-id')
     parser.add_argument('--since', help='ISO timestamp; default: most recent root task start at launch')
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--runtime-file', help='Optional path for the URL metadata')
     args = parser.parse_args()
-    if not args.thread_id:
-        candidates = [metadata(path) for path in Path(args.sessions_dir).glob('*/*/*/*.jsonl')]
-        candidates = [meta for meta in candidates if meta and not meta['parent'] and meta['cwd'] and Path(meta['cwd']).resolve() == Path(args.workspace).resolve()]
-        if not candidates:
-            parser.error('本工作区未找到主 chat；请明确提供 --thread-id')
-        args.thread_id = max(candidates, key=lambda meta: meta['file'].stat().st_mtime)['id']
-    board = Board(args.sessions_dir, args.thread_id, args.since, args.workspace)
+    if args.source == 'events':
+        args.thread_id = args.thread_id or 'root'
+        events_file = Path(args.events_file) if args.events_file else Path(args.workspace) / 'work/swarm/events.jsonl'
+        usage, notes = None, []
+        if args.usage == 'zcode':
+            session_id = args.zcode_session or os.environ.get('ZCODE_SESSION_ID')
+            if session_id:
+                usage = ZCodeUsage(session_id, args.workspace)
+                verdict = usage.check()
+                if args.zcode_session and verdict != 'ok':
+                    parser.error(usage.problem + '；请核对 --zcode-session')
+                if verdict == 'mismatch':
+                    # Not this workspace's session: usage events stay the only source, and the board says why.
+                    notes, usage = ['未读取 ZCode 用量：' + usage.problem + '；需要时用 --zcode-session 指定会话。'], None
+                # 'unavailable' keeps the binding and reads again on every refresh until the records open.
+        board = EventBoard(events_file, args.thread_id, args.since, args.workspace, usage, notes)
+    else:
+        if not args.thread_id:
+            candidates = [metadata(path) for path in Path(args.sessions_dir).glob('*/*/*/*.jsonl')]
+            candidates = [meta for meta in candidates if meta and not meta['parent'] and meta['cwd'] and Path(meta['cwd']).resolve() == Path(args.workspace).resolve()]
+            if not candidates:
+                parser.error('本工作区未找到主 chat；请明确提供 --thread-id')
+            args.thread_id = max(candidates, key=lambda meta: meta['file'].stat().st_mtime)['id']
+        board = Board(args.sessions_dir, args.thread_id, args.since, args.workspace)
     board.refresh()
     server = DashboardServer(('127.0.0.1', args.port), board)
     url = f'http://127.0.0.1:{server.server_address[1]}/'
@@ -590,7 +925,7 @@ def main():
     if args.runtime_file:
         runtime_path = Path(args.runtime_file)
         runtime_path.parent.mkdir(parents=True, exist_ok=True)
-        runtime_path.write_text(json.dumps(runtime, ensure_ascii=False, indent=2))
+        runtime_path.write_text(json.dumps(runtime, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(runtime, ensure_ascii=False), flush=True)
     threading.Thread(target=board.watch, daemon=True).start()
     try:

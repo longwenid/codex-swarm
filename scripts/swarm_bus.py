@@ -194,7 +194,7 @@ class Bus:
     @staticmethod
     def _read_optional_json(path):
         try:
-            return json.loads(path.read_text())
+            return json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return None
 
