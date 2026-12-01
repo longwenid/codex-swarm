@@ -47,7 +47,7 @@ h1{background:linear-gradient(90deg,#f2fffb,#9be9d2 60%,#9bbcff);-webkit-backgro
 .sidebar{background:linear-gradient(180deg,#111a20,#0e151a);border-right:1px solid #1f2d35;box-shadow:6px 0 30px #0006}
 .brandmark i{background:linear-gradient(135deg,#9ff7d8,#5fd0b0);box-shadow:2px 2px 0 #2b6b59,0 0 12px #7cf0c866}
 .member-button{border-radius:11px}
-.member-button:hover{background:#7cf0c80a;border-color:#7cf0c822}
+button.member-button:hover{background:#7cf0c80a;border-color:#7cf0c822}
 .member-button.selected{background:linear-gradient(90deg,#7cf0c81a,#7cf0c805);border-color:#7cf0c855;box-shadow:inset 3px 0 0 var(--accent)}
 .avatar{border-radius:9px;border-color:#7cf0c840;background:linear-gradient(145deg,#1f3a38,#16262b);color:#bff8e6;box-shadow:2px 2px 0 #0a1216}
 .dot.working{animation:pulse 1.8s ease-in-out infinite}
@@ -266,6 +266,7 @@ function renderMetrics() {
 }
 function renderSidebar() {
   const nav = $('sideMembers'); nav.replaceChildren();
+  nav.setAttribute('aria-label',tab === 'office' ? '协作成员' : '按成员筛选');
   if (!state?.members.some(employed)) { nav.append(el('p','side-empty','暂未发现协作成员。成员出现后将在此显示。')); return; }
   let previousGroup = null;
   const stageOrder = new Map((state.stages || []).map((stage,index) => [stage.id,index]));
@@ -274,14 +275,19 @@ function renderSidebar() {
     const group = m.isRoot ? '主控 · 第一格' : m.stageTitle || '待分配环节';
     const groupKey = m.isRoot ? '__root__' : m.stageId || '__unassigned__';
     if (groupKey !== previousGroup) { nav.append(el('h3','side-stage-title',group)); previousGroup = groupKey; }
-    const button = el('button','member-button' + (filterMember === m.id ? ' selected' : '')); button.setAttribute('aria-pressed',String(filterMember === m.id));
+    const statusOnly = tab === 'office' && m.isRoot;
+    const row = el(statusOnly ? 'div' : 'button','member-button' + (!statusOnly && filterMember === m.id ? ' selected' : ''));
     const copy = el('span','copy'); copy.append(el('strong','',memberName(m.id)),el('small','',(roles[m.role] || m.role || '成员') + ' · ' + (statuses[m.status] || '状态未知')));
-    button.append(memberAvatar(m),copy,statusDot(m.status)); button.title = safe(m.currentTask || m.brief || memberName(m.id));
-    button.addEventListener('click',() => { if (tab === 'office') { openMember(m.id); return; } filterMember = filterMember === m.id ? '' : m.id; selectedNode = m.id; $('memberFilter').value = filterMember; renderSidebar(); renderCurrent(); window.dispatchEvent(new CustomEvent('swarm-focus',{detail:{id:m.id}})); }); nav.append(button);
+    row.append(memberAvatar(m),copy,statusDot(m.status)); row.title = safe(m.currentTask || m.brief || memberName(m.id)); nav.append(row);
+    if (statusOnly) return;
+    if (tab === 'office') { row.addEventListener('click',() => openMember(m.id)); return; }
+    row.setAttribute('aria-pressed',String(filterMember === m.id));
+    row.addEventListener('click',() => { filterMember = filterMember === m.id ? '' : m.id; selectedNode = m.id; $('memberFilter').value = filterMember; renderSidebar(); renderCurrent(); window.dispatchEvent(new CustomEvent('swarm-focus',{detail:{id:m.id}})); });
   });
 }
 function renderCurrent(arrived = false) {
-  if (tab === 'office') renderOfficeDetail(); else if (tab === 'board') renderFeed(arrived); else if (tab === 'members') renderCards(); else renderGraph();
+  if (drawer.open) renderOfficeDetail();
+  if (tab === 'board') renderFeed(arrived); else if (tab === 'members') renderCards(); else if (tab === 'graph') renderGraph();
   $('kindFilter').hidden = tab !== 'board'; $('follow').hidden = tab !== 'board';
   $('viewNote').textContent = tab === 'office' ? '主控首格 · 每个环节一间房 · 文件在成员工位交接' : tab === 'board' ? (state ? visiblePosts().length + ' / ' + posts.length + ' 条记录 · 点击消息查看全文' : '正在读取本地会话记录') : tab === 'members' ? '用量来自已记录的会话数据 · — 表示未提供' : '关系仅来自实际消息 · 加密正文不会被还原';
 }
@@ -371,9 +377,13 @@ function renderGraphDetail() {
 const drawer = $('memberDrawer');
 let drawerMember = '', drawerCursor = null, drawerRequest = 0, drawerMarker = '';
 let drawerRows = new Map();
+function conversationMember(id) {
+  const member = memberMap.get(id);
+  return member?.isRoot ? undefined : member;
+}
 function renderOfficeDetail() {
   if (!drawer.open) return;
-  const m = memberMap.get(drawerMember);
+  const m = conversationMember(drawerMember);
   if (!m) { drawer.close(); return; }
   const box = $('officeDetail');
   box.replaceChildren(el('h3','',memberName(m.id)), el('p','meta',[m.stageTitle,employmentStatus(m),m.model].filter(Boolean).join(' · ')),
@@ -399,6 +409,7 @@ function renderConversation() {
   $('drawerMore').hidden = !drawerCursor;
 }
 async function loadConversation(older) {
+  if (!drawer.open || !conversationMember(drawerMember)) return;
   const request = ++drawerRequest;
   const params = new URLSearchParams({member:drawerMember});
   if (older && drawerCursor) params.set('before',drawerCursor);
@@ -431,7 +442,7 @@ async function loadConversation(older) {
   }
 }
 function openMember(id) {
-  if (!memberMap.has(id)) return;
+  if (!conversationMember(id)) return;
   drawerMember = id; drawerCursor = null; drawerMarker = ''; drawerRows = new Map();
   $('memberMessages').replaceChildren(el('p','drawer-status','正在读取会话…'));
   $('drawerMore').hidden = true; $('drawerMore').textContent = '加载更早的消息';
@@ -446,7 +457,7 @@ drawer.addEventListener('click',event => {
   const bounds = drawer.getBoundingClientRect();
   if (event.target === drawer && (event.clientX < bounds.left || event.clientX > bounds.right)) drawer.close();
 });
-drawer.addEventListener('close',() => { drawerRequest++; drawerMember = ''; drawerRows.clear(); });
+drawer.addEventListener('close',() => { if (!drawer.open) { drawerRequest++; drawerMember = ''; drawerRows.clear(); } });
 window.addEventListener('swarm-select-member',event => {
   if (event.detail?.id) openMember(event.detail.id);
   else if (drawer.open) drawer.close();
@@ -454,7 +465,7 @@ window.addEventListener('swarm-select-member',event => {
 
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click',() => {
   tab = button.dataset.tab; document.body.classList.toggle('office-mode',tab === 'office'); document.querySelectorAll('[data-tab]').forEach(item => item.setAttribute('aria-selected',String(item === button)));
-  ['office','board','members','graph'].forEach(name => $(name + 'Panel').hidden = name !== tab); window.dispatchEvent(new CustomEvent('swarm-view',{detail:{active:tab === 'office'}})); renderCurrent();
+  ['office','board','members','graph'].forEach(name => $(name + 'Panel').hidden = name !== tab); window.dispatchEvent(new CustomEvent('swarm-view',{detail:{active:tab === 'office'}})); renderSidebar(); renderCurrent();
 }));
 $('search').addEventListener('input',e => { query = e.target.value.trim().toLowerCase(); renderCurrent(); });
 $('memberFilter').addEventListener('change',e => { filterMember = e.target.value; renderSidebar(); renderCurrent(); });

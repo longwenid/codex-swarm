@@ -28,6 +28,40 @@ def _can_symlink():
 CAN_SYMLINK = _can_symlink()
 
 
+class CaptureTests(unittest.TestCase):
+    def run_capture(self, path, *program):
+        return subprocess.run([sys.executable, str(PROJECT / 'scripts/swarm_batch.py'),
+                               'capture', '--output', str(path), '--', *program],
+                              capture_output=True, text=True, timeout=15)
+
+    def test_large_output_and_failure_preserve_bytes_and_exit_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for code in (0, 7):
+                with self.subTest(code=code):
+                    path = Path(directory) / f'check {code}.log'
+                    result = self.run_capture(path, sys.executable, '-c',
+                        "import os, sys; os.write(1, b'x' * 150000); "
+                        "os.write(2, b'\\xffcomplete'); sys.exit(int(sys.argv[1]))", str(code))
+                    self.assertEqual(result.returncode, code)
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(path.read_bytes(), b'x' * 150000 + b'\xffcomplete')
+                    self.assertEqual(json.loads(result.stdout), {
+                        'ok': code == 0, 'exitCode': code, 'bytes': path.stat().st_size,
+                        'evidence': str(path.absolute())})
+
+    def test_retry_preserves_evidence_and_start_errors_are_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'failed.log'
+            result = self.run_capture(path, str(path.with_name('missing-program')))
+            self.assertEqual(result.returncode, 127)
+            self.assertEqual(json.loads(result.stdout)['error'], 'FileNotFoundError')
+            path.write_bytes(b'first attempt')
+            retry = self.run_capture(path, sys.executable, '-c', 'print(123)')
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertFalse(json.loads(retry.stdout)['ok'])
+            self.assertEqual(path.read_bytes(), b'first attempt')
+
+
 class BatchTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

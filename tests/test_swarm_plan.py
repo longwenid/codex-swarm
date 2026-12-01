@@ -318,6 +318,104 @@ class DispatchCliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
         return proc.stdout if command == 'brief' and code == 0 else json.loads(proc.stdout)
 
+    def test_prepare_routes_only_the_requested_group_and_retains_its_full_evidence(self):
+        detail = '完整要求' * 400
+        self.plan['tasks'][1]['acceptance'] = [detail]
+        self.plan['tasks'][1]['reads'] = ['source.md#L1']
+        self.plan['tasks'][1]['readMode'] = 'focused'
+        self.plan['tasks'][3]['reads'] = ['src/api/future.py']
+        (self.root / 'source.md').write_text('first version\n', encoding='utf-8')
+        args = ('--thread-id', 'host', '--wave', '2', '--limit', '1')
+        missing_packet = self.cli('prepare', *args, code=1)
+        self.assertIn('packet', missing_packet['sample'][0])
+        packet = self.root / 'work/swarm/packet.md'
+        packet.parent.mkdir(parents=True, exist_ok=True)
+        packet.write_text(plan.packet_template(self.plan), encoding='utf-8')
+        page = self.cli('prepare', *args)
+        directory = Path(page['directory'])
+        first = page['ready'][0]
+        self.assertEqual((page['nextOffset'], page['tasksInWave'], first['task'], first['owner']), (1, 2, 'a', '/root/alice'))
+        self.assertNotIn(detail, json.dumps(page, ensure_ascii=False))
+        saved = (directory / first['brief']).read_text(encoding='utf-8')
+        self.assertIn(detail, saved)
+        self.assertIn('--expect-sources', saved)
+        manifest = next(directory.glob('sources-*.json'))
+        previous = manifest.read_bytes()
+        self.assertEqual(json.loads(previous)['task'], 'a')
+        self.assertEqual(json.loads((directory / page['gate']).read_bytes()), self.cli())
+        roster = self.cli('members', '--thread-id', 'host')['membersFile']
+        self.assertEqual(json.loads((directory / page['members']).read_bytes()), roster)
+        (self.root / 'source.md').write_text('newer version\n', encoding='utf-8')
+        refreshed = self.cli('prepare', *args)
+        self.assertNotEqual(refreshed['ready'][0]['brief'], first['brief'])
+        self.assertEqual(manifest.read_bytes(), previous)
+        end = self.cli('prepare', *args, '--offset', '1')
+        self.assertEqual(([task['task'] for task in end['ready']], end['nextOffset']), (['b'], None))
+        missing = self.cli('prepare', '--thread-id', 'host', '--wave', '3', code=1)
+        self.assertIn('future.py', json.loads(Path(missing['evidence']).read_bytes())['errors'][0])
+
+    def test_coordinator_receipts_bound_failure_and_verify_output_at_the_producer(self):
+        state = self.root / 'state.json'
+        state.write_text(json.dumps({'members': [{'id': f'unplanned-{i}'} for i in range(100)]}), encoding='utf-8')
+        full = self.cli('verify', '--state', 'state.json', code=1)
+        receipt = self.cli('verify', '--state', 'state.json', '--receipt', code=1)
+        self.assertEqual((receipt['problems'], len(receipt['sample'])), (100, 2))
+        self.assertEqual(json.loads(Path(receipt['evidence']).read_bytes()), full)
+        self.assertNotIn('unplanned-99', str(receipt))
+        self.plan['tasks'] = [dict(self.plan['tasks'][0], id=f'missing-{i}', acceptance=[]) for i in range(100)]
+        check = self.cli(code=1)
+        failed = self.cli('prepare', '--thread-id', 'host', code=1)
+        self.assertEqual((failed['errors'], len(failed['sample'])), (100, 2))
+        self.assertEqual(json.loads(Path(failed['evidence']).read_bytes()), check)
+
+    def test_large_identity_task_and_profile_are_routed_losslessly_outside_stdout(self):
+        import hashlib
+        self.plan['packet'] = 'packet.md'
+        (self.root / 'packet.md').write_text('## 共同背景\n成员约定', encoding='utf-8')
+        profile = '档' * 62
+        profiles = self.root / '.zcode/agents'
+        profiles.mkdir(parents=True)
+        (profiles / (profile + '.md')).write_text('test profile', encoding='utf-8')
+        tasks = [dict(self.plan['tasks'][0], id=f't{i}', owner='/root/' + 'segment/' * 3000 + str(i),
+                      report=f'proof/{i}.md', profile=profile) for i in range(8)]
+        tasks[0]['id'] += 'x' * 24000
+        self.plan['tasks'] = tasks
+        result = self.cli('prepare', '--thread-id', 'host', '--limit', '8')
+        self.assertLess(len(json.dumps(result, ensure_ascii=False).encode('utf-8')), 4000)
+        directory = Path(result['directory'])
+        for task, item in zip(tasks, result['ready']):
+            self.assertNotIn('owner', item)
+            self.assertNotIn('profile', item)
+            route = json.loads((directory / item['routeFile']).read_bytes())
+            self.assertEqual((route['task'], route['owner'], route['profile']), (task['id'], task['owner'], profile))
+        item = result['ready'][0]
+        self.assertNotIn('task', item)
+        file = directory / item['routeFile']
+        # A host adapter can consume the whole record via stdin without echoing its identity fields.
+        with file.open('rb') as source:
+            digest = subprocess.check_output([sys.executable, '-c',
+                'import hashlib,json,sys; print(hashlib.sha256(json.load(sys.stdin)["owner"].encode()).hexdigest())'],
+                stdin=source, cwd=directory, encoding='utf-8').strip()
+        self.assertEqual(digest, hashlib.sha256(tasks[0]['owner'].encode()).hexdigest())
+
+        def resolve(people, root='host', code=0):
+            state = self.root / 'state.json'
+            state.write_text(json.dumps({'runId': root, 'members': people}), encoding='utf-8')
+            result = subprocess.run([sys.executable, plan.__file__, 'resolve-route', str(file), '--state', str(state)],
+                                    capture_output=True, encoding='utf-8')
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertLess(len(result.stdout.encode()), 500)
+            return json.loads(result.stdout)
+
+        actual = {'path': tasks[0]['owner'], 'id': 'native-short'}
+        self.assertEqual(resolve([actual])['nativeId'], 'native-short')
+        self.assertFalse(resolve([actual], root='other-chat', code=1)['ok'])
+        self.assertFalse(resolve([actual, dict(actual, id='second')], code=1)['ok'])
+        self.assertFalse(resolve([], code=1)['ok'])
+        long_id = 'native' * 2000
+        ref = resolve([dict(actual, id=long_id)])['routeFile']
+        self.assertEqual(json.loads((directory / ref).read_bytes())['nativeId'], long_id)
+
     def test_identity_aliases_and_same_named_nested_members(self):
         self.plan['tasks'][3]['owner'] = '/root/alice/'
         self.assertIn('independent', ' '.join(self.cli(code=1)['errors']))

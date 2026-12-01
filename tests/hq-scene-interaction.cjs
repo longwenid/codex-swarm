@@ -21,20 +21,65 @@ async function exercise() {
     old.at = new Date(Date.now() - 600000).toISOString();
     state.posts.push(old);
     await page.addInitScript(() => {
-      window.EventSource = class { addEventListener() {} };
+      window.EventSource = class {
+        constructor() { queueMicrotask(() => this.onopen?.()); }
+        addEventListener() {}
+      };
       window.memberSelections = [];
       window.addEventListener('swarm-select-member', event => window.memberSelections.push(event.detail.id));
     });
+    const conversationRequests = [];
+    let holdNext;
+    await page.route('**/api/conversation?*', route => {
+      const id = new URL(route.request().url()).searchParams.get('member');
+      conversationRequests.push(id);
+      if (holdNext) { holdNext(route); holdNext = null; return; }
+      return route.fulfill({json:{member:id, messages:[{id:'msg-' + id, from:id, text:'conversation-' + id}], next:null}});
+    });
     await page.route('**/api/state', route => route.fulfill({json: state}));
-    await page.goto(pageURL('audit=1'));
+    await page.goto(pageURL('audit=1&exclude=w'));
     const stage = page.locator('#officeStage');
     const snapshot = () => stage.evaluate(el => JSON.parse(el.dataset.liveAudit));
     const push = () => page.evaluate(value => applyState(value), state);
     await page.waitForFunction(() => JSON.parse(document.querySelector('#officeStage').dataset.liveAudit || '{}').camera);
     const bubble = page.locator('.office-person-label[data-member-id="w"]');
+    const rootBubble = page.locator('.office-person-label[data-member-id="r"]');
+    const drawer = page.locator('#memberDrawer');
+    const select = id => page.evaluate(member => window.dispatchEvent(new CustomEvent('swarm-select-member', {detail:{id:member}})), id);
+    const rootRow = page.locator('#sideMembers .member-button').filter({hasText:'主会话'});
+    const workerRow = page.locator('#sideMembers').getByRole('button', {name:new RegExp('资源验证')});
     assert.equal(await bubble.locator('strong').textContent(), '👩🏽‍💻资源验证研');
     assert.equal(await bubble.getAttribute('data-full-name'), worker.name);
     assert.equal(await bubble.evaluate(el => getComputedStyle(el, '::before').content), 'none');
+    assert.equal(await rootRow.evaluate(el => el.tabIndex), -1);
+    assert.equal(await rootBubble.evaluate(el => el.tabIndex), -1);
+    assert.equal(await rootBubble.getAttribute('role'), 'img');
+    assert.doesNotMatch(await rootBubble.getAttribute('aria-label'), /点击|打开|查看/);
+    assert.equal(await stage.getByRole('button', {name:/主会话/}).count(), 0);
+    await rootRow.click();
+    await rootBubble.click();
+    const controlRoom = page.locator('#officeRooms button').first();
+    await controlRoom.focus(); await page.keyboard.press('Enter');
+    assert.equal(await controlRoom.getAttribute('aria-pressed'), 'true');
+    await select('r');  // A stale selection event also obeys the current member identity.
+    assert.equal(await drawer.isVisible(), false);
+    assert.deepEqual(conversationRequests, []);
+    await workerRow.focus(); await page.keyboard.press('Space');
+    await drawer.getByText('conversation-w').waitFor();
+    await select('r');
+    assert.equal(await drawer.locator('#officeDetail h3').textContent(), worker.name);
+    await page.keyboard.press('Escape');
+    await workerRow.click(); await drawer.getByText('conversation-w').waitFor();
+    await page.locator('#drawerClose').click();
+    // The same list provides filters outside the office, including for the root.
+    await page.locator('[data-tab="board"]').click();
+    await rootRow.click();
+    assert.equal(await page.locator('#memberFilter').inputValue(), 'r');
+    await page.locator('[data-tab="office"]').click();
+    assert.equal(await rootRow.evaluate(el => el.tabIndex), -1);
+    await page.locator('#officeReset').click();
+    await page.waitForFunction(() => JSON.parse(document.querySelector('#officeStage').dataset.liveAudit).camera.overview);
+    await page.evaluate(() => { window.memberSelections.length = 0; });
     const bounds = await stage.boundingBox();
     let data = await snapshot();
     assert.ok(data.camera.corners.flat().every(axis => Math.abs(axis) <= 1));
@@ -71,15 +116,26 @@ async function exercise() {
     await page.locator('#officeReset').click();
     await page.waitForFunction(() => JSON.parse(document.querySelector('#officeStage').dataset.liveAudit).camera.overview);
     data = await snapshot();
-    const screen = data.root.screen;
-    await page.mouse.click(box.x + screen[0], box.y + screen[1]);
-    assert.deepEqual(await page.evaluate(() => window.memberSelections), ['r']);
+    const clickHead = async ([x, y]) => {
+      const bounds = await stage.boundingBox();
+      const point = [bounds.x + x, bounds.y + y];
+      assert.equal(await page.evaluate(([x,y]) => document.elementFromPoint(x,y)?.tagName, point), 'CANVAS');
+      await page.mouse.click(...point);
+    };
+    await clickHead(data.root.screen);
+    assert.deepEqual(await page.evaluate(() => window.memberSelections), []);
+    assert.equal(await drawer.isVisible(), false);
+    await clickHead(data.participants.w.screen);
+    await drawer.getByText('conversation-w').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.memberSelections), ['w']);
     await page.locator('#drawerClose').click();
     await bubble.click();
     assert.equal((await page.evaluate(() => window.memberSelections)).at(-1), 'w');
     await page.locator('#drawerClose').click();
-    await bubble.focus(); await page.keyboard.press('Enter');
-    assert.equal(await page.locator('#memberDrawer').evaluate(el => el.open), true);
+    await stage.locator('canvas').focus(); await page.keyboard.press('Tab');
+    assert.equal(await bubble.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    await drawer.getByText('conversation-w').waitFor();
     await page.locator('#drawerClose').click();
     // A native assignment may arrive before the recipient's first member snapshot.
     state.posts.push(post('native', 'r', ['later'], 'assignment'));
@@ -111,12 +167,38 @@ async function exercise() {
     data = await snapshot();
     assert.equal(data.rootHandoffCount, 2);
     assert.equal(data.deskHandoffCount, 3);
+    await select('w'); await drawer.getByText('conversation-w').waitFor();
+    await select('later'); await drawer.getByText('conversation-later').waitFor();
+    await select('r');
+    assert.equal(await drawer.locator('#officeDetail h3').textContent(), '复核');
+    // An open member can acquire the root identity on the next state snapshot.
+    const promoted = state.members.find(m => m.id === 'later');
+    const delayedFetch = new Promise(resolve => { holdNext = resolve; });
+    promoted.conversationRevision = 'pre-promotion';
+    await push();
+    const stale = await delayedFetch;
+    const requestsBeforePromotion = conversationRequests.length;
+    root.isRoot = false;
+    promoted.isRoot = true;
+    promoted.conversationRevision = 'updated';
+    await push();
+    assert.equal(await drawer.isVisible(), false);
+    await select('later');
+    assert.equal(await drawer.isVisible(), false);
+    assert.equal(conversationRequests.length, requestsBeforePromotion);
+    assert.equal(await page.locator('.office-person-label[data-member-id="later"]').evaluate(el => el.tabIndex), -1);
+    await select('w'); await drawer.getByText('conversation-w').waitFor();
+    await stale.fulfill({json:{member:'later', messages:[{id:'obsolete', text:'stale response'}]}});
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await drawer.locator('#memberMessages article p').textContent(), 'conversation-w');
+    assert.ok(!conversationRequests.includes('r'));
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(output,'scene-interaction.json'), JSON.stringify({
       checks:['desktop and portrait overview fits bounds', 'mouse and touch pan', 'returning drag does not select', 'refresh preserves manual view',
-        'actor, mouse label and keyboard label open details','short grapheme labels without status dot','native and shared directed handoffs run once',
+        'root actor, label, list and stale selection leave conversations closed', 'root skipped by keyboard; child actor, label, list and keyboard open details',
+        'member switching and promotion close stale conversations', 'non-office root filter works', 'short grapheme labels without status dot','native and shared directed handoffs run once',
         'retired recipient redirect animates only the fresh target','waiting root returns to TV'],
-      rootHandoffs:data.rootHandoffCount, handoffs:data.deskHandoffCount, watchingTV:data.root.isWatchingTV
+      conversationRequests, rootHandoffs:data.rootHandoffCount, handoffs:data.deskHandoffCount, watchingTV:data.root.isWatchingTV
     }, null, 2));
   } finally {
     await browser.close();

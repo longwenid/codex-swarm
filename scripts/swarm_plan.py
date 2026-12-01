@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Validate a /swarm task-split plan and emit dispatch waves plus dashboard stages.
 
-The plan is the coordinator's pre-dispatch contract. Apart from `init` (plan.json and the
-packet template) and `agents` (member profile files), the script is read-only: it never
-starts agents, touches the board or rewrites dashboard-members.json by itself.
+The plan is the coordinator's pre-dispatch contract. Prepare a bounded group of dispatch files
+without starting agents or changing the live board. The original full-output commands remain available.
 
     python swarm_plan.py init --goal "..."          # write a plan.json skeleton and packet.md template
+    python swarm_plan.py prepare plan.json --thread-id <id>  # gate, roster and member briefs on disk
     python swarm_plan.py check plan.json            # validate, print waves
     python swarm_plan.py members plan.json --thread-id <id>   # validate, print membersFile JSON
     python swarm_plan.py brief plan.json --task <id>          # compact dispatch brief for one task
@@ -33,6 +33,7 @@ DEFAULT_PLAN = 'work/swarm/plan.json'
 PROFILE_MARKER = '<!-- managed by swarm-factory: swarm_plan.py agents -->'
 PROFILE_NAMES = ('swarm-executor', 'swarm-reviewer')
 MEMBER_RULES_HEADING = '成员约定'
+ROUTE_FIELD_BYTES = 160
 READ_SPEC = re.compile(r'^(.+?)(?:#L(\d+)(?:-L?(\d+))?)?$')
 
 
@@ -64,6 +65,13 @@ def owner_path(owner):
         return '/root'
     rooted = name if name.startswith('/') else '/root/' + name
     return '/' + '/'.join(part for part in rooted.split('/') if part and part != '.')
+
+
+def owner_candidates(owner, members):
+    raw = owner.strip()
+    path = owner_path(raw)
+    return [m for m in members if m['id'] == raw or (m.get('path') and owner_path(m['path']) == path)
+            or (m.get('isRoot') and path == '/root')]
 
 
 def workspace_path(path, workspace):
@@ -354,7 +362,7 @@ def members_file(plan, thread_id):
     return {'threadId': thread_id, 'stages': stages, 'members': members}
 
 
-def brief_text(plan, task_id, plan_path=DEFAULT_PLAN):
+def brief_text(plan, task_id, plan_path=DEFAULT_PLAN, prepared_index=None):
     """Compact dispatch brief: shared background and the member rules stay in the packet file,
     referenced by path; members read the original sources for their own responsibilities."""
     tasks = {t['id']: t for t in plan['tasks']}
@@ -372,7 +380,7 @@ def brief_text(plan, task_id, plan_path=DEFAULT_PLAN):
     material_tool = [sys.executable, str(SKILL_DIR / 'scripts/swarm_materials.py')]
     task_args = [os.fspath(plan_path), '--task', task_id, '--expect-run', key]
     if task.get('reads') or (role != 'reviewer' and task.get('keywords')):
-        index = material_index_name(task_id, key)
+        index = prepared_index or material_index_name(task_id, key)
         if task.get('readMode') == 'focused':
             if not Path(index).is_file():
                 raise ValueError(f'prepare focused materials for {task_id} before dispatch: {index}')
@@ -381,6 +389,8 @@ def brief_text(plan, task_id, plan_path=DEFAULT_PLAN):
                 raise ValueError(f'regenerate focused materials for {task_id}: missing source version in {index}')
             command = format_command([*material_tool, 'read', *task_args, '--expect-sources', source_version])
             lines.append(f'必读：`{command}` 读取指定完整行段与关联全文。原件见 {index}，需要全文时加 --full。')
+        elif prepared_index:
+            lines.append(f'必读：按 {index} 完整读取原件。')
         else:
             command = format_command([*material_tool, 'materials', *task_args])
             lines.append(f'必读：按 {index} 完整读取原件。父节点在材料就绪后运行 `{command}`。')
@@ -424,9 +434,7 @@ def verify(plan, state, plan_path=DEFAULT_PLAN, solo=False):
     problems, notes, member_tasks, assigned = [], [], {}, {}
     for task in plan['tasks']:
         owner = task['owner'].strip()
-        path = owner_path(owner)
-        candidates = [m for m in members if m['id'] == owner or (m.get('path') and owner_path(m['path']) == path)
-                      or (m.get('isRoot') and path == '/root')]
+        candidates = owner_candidates(owner, members)
         if not candidates:
             notes.append(f"task {task['id']}: owner {task['owner']} has no real member yet (not dispatched)")
             continue
@@ -555,6 +563,106 @@ def load_state(source):
     return load(source)
 
 
+def evidence_file(directory, label, data):
+    """Publish complete, immutable files; an earlier receipt stays usable after a retry."""
+    from swarm_batch import atomic_file
+    if isinstance(data, str):
+        suffix, content = 'md', data
+    else:
+        suffix, content = 'json', json.dumps(data, ensure_ascii=False, indent=2)
+    body = (content + '\n').encode('utf-8')
+    name = f'{label}-{hashlib.sha256(body).hexdigest()[:24]}.{suffix}'
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    try:
+        atomic_file(target, body)
+    except FileExistsError:
+        if target.read_bytes() != body:
+            raise ValueError(f'conflicting evidence file: {target}')
+    return name
+
+
+def compact_result(directory, name, result, primary, secondary):
+    receipt = {'ok': result['ok'], primary: len(result.get(primary, [])), secondary: len(result.get(secondary, [])),
+               'evidence': str(directory / evidence_file(directory, name, result))}
+    issues = result.get(primary, [])
+    if issues:
+        receipt['sample'] = [str(issue)[:200] for issue in issues[:2]]
+    return receipt
+
+
+def route_field_fits(value):
+    # Measure the encoding actually sent, including escaping of quotes and control characters.
+    return len(json.dumps(value, ensure_ascii=False).encode('utf-8')) <= ROUTE_FIELD_BYTES
+
+
+def route_receipt(directory, entry, raw_owner, thread_id):
+    external = [key for key, value in entry.items() if not route_field_fits(value)]
+    if not external:
+        return entry
+    file = evidence_file(directory, 'route', {**entry, 'planOwner': raw_owner, 'threadId': thread_id})
+    return {**{key: value for key, value in entry.items() if key not in external},
+            'routeFile': file, 'fieldsInFile': external}
+
+
+def resolve_route(file, state):
+    """Resolve a long owner locally, so native tools can address an existing member by exact ID."""
+    route = load(file)
+    raw = route.get('planOwner', route.get('owner'))
+    if not isinstance(raw, str) or not raw or not isinstance(state.get('members'), list):
+        raise ValueError('route needs an owner and board state needs a members array')
+    if not route.get('threadId') or state.get('runId') != route['threadId']:
+        raise ValueError('board state must name the same root chat as the prepared route')
+    candidates = owner_candidates(raw, state['members'])
+    if len(candidates) != 1:
+        raise ValueError(f'exact owner matches: {len(candidates)}; local routing requires one real member')
+    native = candidates[0]['id']
+    if not isinstance(native, str) or not native:
+        raise ValueError('matched member has no native ID')
+    if route_field_fits(native):
+        return {'ok': True, 'nativeId': native}
+    ref = evidence_file(Path(file).parent, 'resolved-route', {**route, 'nativeId': native})
+    return {'ok': True, 'routeFile': ref, 'fieldsInFile': ['nativeId']}
+
+
+def prepare_group(plan, args, gate, directory):
+    from swarm_materials import materials
+    layers = gate['waves']
+    if not 1 <= args.wave <= len(layers) or not 1 <= args.limit <= 8:
+        raise ValueError(f'wave must be 1–{len(layers)} and limit must be 1–8')
+    group = layers[args.wave - 1]
+    if not 0 <= args.offset < len(group):
+        raise ValueError(f'offset must be 0–{len(group) - 1} for wave {args.wave}')
+    packet = Path(plan.get('packet', 'work/swarm/packet.md'))
+    if not packet.is_file():
+        raise ValueError(f'create the shared task packet before dispatch: {packet}')
+    tasks = {t['id']: t for t in plan['tasks']}
+    roster = evidence_file(directory, 'members', members_file(plan, args.thread_id))
+    check = evidence_file(directory, 'check', gate)
+    ready = []
+    for tid in group[args.offset:args.offset + args.limit]:
+        task = tasks[tid]
+        index = None
+        if task.get('reads') or (task.get('role') != 'reviewer' and task.get('keywords')):
+            result = materials(plan, tid, '.', Path(args.plan).resolve())
+            current = load(result['output'])
+            if current.get('sourceVersion') != result['sourceVersion'] or current.get('evidence') != result.get('evidence', {}).get('output'):
+                raise ValueError(f'task {tid}: materials changed during preparation; check the sources and retry')
+            index = directory / evidence_file(directory, 'sources', current)
+        body = f'工作目录：{Path.cwd()}\n\n' + brief_text(plan, tid, Path(args.plan).resolve(), prepared_index=index)
+        entry = {'task': tid, 'owner': owner_path(task['owner']), 'role': task.get('role', 'executor'),
+                 'brief': evidence_file(directory, 'brief', body)}
+        profile = task_profile(plan, task)
+        if profile:
+            entry['profile'] = profile
+        ready.append(route_receipt(directory, entry, task['owner'], args.thread_id))
+    following = args.offset + len(ready)
+    return {'ok': True, 'wave': args.wave, 'waves': len(layers), 'tasksInWave': len(group),
+            'nextOffset': following if following < len(group) else None,
+            'warnings': len(gate['warnings']), 'directory': str(directory), 'gate': check, 'members': roster,
+            'ready': ready}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     common = argparse.ArgumentParser(add_help=False)
@@ -568,6 +676,15 @@ def main(argv=None):
     init.add_argument('--force', action='store_true')
     check = sub.add_parser('check', parents=[common])
     check.add_argument('plan')
+    prep = sub.add_parser('prepare', parents=[common], help='prepare one dispatch group and return only routing information')
+    prep.add_argument('plan')
+    prep.add_argument('--thread-id', required=True)
+    prep.add_argument('--wave', type=int, default=1, help='1-based wave after dependencies are complete')
+    prep.add_argument('--offset', type=int, default=0, help='zero-based position inside the wave')
+    prep.add_argument('--limit', type=int, default=4, help='number of tasks to prepare (1–8)')
+    route = sub.add_parser('resolve-route', help='resolve an externalized owner to a native member ID without echoing its path')
+    route.add_argument('route_file')
+    route.add_argument('--state', required=True, help='board URL or a saved state JSON file')
     out = sub.add_parser('members', parents=[common])
     out.add_argument('plan')
     out.add_argument('--thread-id', required=True)
@@ -577,12 +694,20 @@ def main(argv=None):
     ver = sub.add_parser('verify', parents=[common])
     ver.add_argument('plan')
     ver.add_argument('--state', required=True, help='board URL (uses /api/state?brief=1) or a saved state JSON file')
+    ver.add_argument('--receipt', action='store_true', help='save all diagnostics and print counts and at most two issues')
     agents = sub.add_parser('agents', help='install the ZCode member profiles (swarm-executor, swarm-reviewer); reopen the session afterwards')
     agents.add_argument('--workspace', default='.', help='project folder; profiles go to <workspace>/.zcode/agents unless --scope user')
     agents.add_argument('--scope', choices=('workspace', 'user'), default='workspace')
     agents.add_argument('--no-agents-md', action='store_true', help='also stop injecting the project AGENTS.md into members')
     agents.add_argument('--force', action='store_true', help='replace profile files this skill did not write')
     args = parser.parse_args(argv)
+    if args.command == 'resolve-route':
+        try:
+            result = resolve_route(args.route_file, load_state(args.state))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            result = {'ok': False, 'error': str(error)[:200]}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result['ok'] else 1
     if args.command == 'agents':
         print(json.dumps(install_profiles(args.workspace, args.scope, args.no_agents_md, args.force), ensure_ascii=False, indent=2))
         return 0
@@ -597,8 +722,14 @@ def main(argv=None):
         return 0
     plan = load(args.plan)
     errors, warnings, layers = validate(plan, solo=args.solo, plan_path=args.plan)
+    compact = args.command == 'prepare' or (args.command == 'verify' and args.receipt)
+    if compact:
+        directory = (Path(MATERIALS_DIR) / run_key(plan, args.plan) / 'coordinator').resolve()
     if errors:
-        print(json.dumps({'ok': False, 'errors': errors, 'warnings': warnings}, ensure_ascii=False, indent=2))
+        result = {'ok': False, 'errors': errors, 'warnings': warnings}
+        if compact:
+            result = compact_result(directory, 'check', result, 'errors', 'warnings')
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 1
     if args.command != 'brief':
         packet = Path(plan.get('packet', 'work/swarm/packet.md'))
@@ -608,6 +739,15 @@ def main(argv=None):
     result = {'ok': True, 'warnings': warnings, 'waves': layers}
     if args.solo:
         result['order'] = [tid for layer in layers for tid in layer]
+    if args.command == 'prepare':
+        try:
+            result = prepare_group(plan, args, result, directory)
+        except (OSError, ValueError) as error:
+            failure = {'ok': False, 'errors': [str(error)], 'warnings': warnings, 'waves': layers}
+            print(json.dumps(compact_result(directory, 'prepare', failure, 'errors', 'warnings'), ensure_ascii=False))
+            return 1
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     if args.command == 'brief':
         ids = {t['id'] for t in plan['tasks']}
         if args.task not in ids:
@@ -620,8 +760,17 @@ def main(argv=None):
             return 1
         return 0
     if args.command == 'verify':
-        problems, notes = verify(plan, load_state(args.state), args.plan, args.solo)
-        print(json.dumps({'ok': not problems, 'problems': problems, 'notes': notes}, ensure_ascii=False, indent=2))
+        try:
+            state = load_state(args.state)
+            if not isinstance(state, dict) or not isinstance(state.get('members'), list):
+                raise ValueError('board state must contain a members array')
+            problems, notes = verify(plan, state, args.plan, args.solo)
+        except (OSError, ValueError) as error:
+            problems, notes = [str(error)], []
+        result = {'ok': not problems, 'problems': problems, 'notes': notes}
+        if args.receipt:
+            result = compact_result(directory, 'verify', result, 'problems', 'notes')
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if not problems else 1
     if args.command == 'members':
         result['membersFile'] = members_file(plan, args.thread_id)

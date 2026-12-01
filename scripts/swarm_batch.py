@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small local batch checks and immutable seals; never runs a model or spec command."""
+"""Local batch checks, immutable seals, and compact receipts for explicit commands."""
 import argparse
 import contextlib
 import datetime as dt
@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 from collections import Counter
 
@@ -831,6 +832,24 @@ def context_route(log, thread_id, through=None, *, fresh_input=24000, max_reuse_
             'latest_input': latest['input'], 'latest_hit': last_hit, 'sample_hit': hit, 'age_seconds': age}
 
 
+def capture(output, command):
+    """Send both output streams directly to a new evidence file and return the exit status."""
+    if command[:1] == ['--']:
+        command = command[1:]
+    if not command:
+        raise ValueError('capture requires a program after --')
+    path = Path(output).absolute()
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as evidence:
+        result = {'evidence': str(path)}
+        try:
+            status = subprocess.run(command, stdout=evidence, stderr=subprocess.STDOUT).returncode
+        except OSError as error:
+            result['error'] = type(error).__name__
+            status = 127 if isinstance(error, FileNotFoundError) else 126
+        result.update(ok=status == 0, exitCode=status, bytes=os.fstat(evidence.fileno()).st_size)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -866,6 +885,9 @@ def main(argv=None):
             p.add_argument('--revision-request', help='Run-relative review feedback under approvals/ for a settled author')
         if name == 'status':
             p.add_argument('--brief', action='store_true', required=True, help='Read the compact resume summary')
+    p = sub.add_parser('capture', help='Save a command’s full output and print a short receipt')
+    p.add_argument('--output', required=True, help='New evidence file in an existing directory')
+    p.add_argument('program', nargs=argparse.REMAINDER, help='Program and arguments after --')
     p = sub.add_parser('context-route')
     p.add_argument('--log', required=True)
     p.add_argument('--thread-id', required=True)
@@ -880,6 +902,11 @@ def main(argv=None):
     p.add_argument('--until', required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'capture':
+            result = capture(args.output, args.program)
+            print(json.dumps(result, ensure_ascii=False))
+            status = result['exitCode']
+            return status if status >= 0 else 128 - status
         if args.command == 'usage':
             result = usage(args.log, args.since, args.until)
         elif args.command == 'context-route':

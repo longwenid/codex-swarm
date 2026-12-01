@@ -9,7 +9,7 @@
 `scripts/swarm_batch.py` 是可选的标准库工具，完成不需要模型的冻结准备、机械核验、封存，以及用户要求或异常定位所需的有界统计。
 
 - 它不是必经流程，也不是调度引擎，不执行 spec 中的命令。
-- 所有写入限于显式的工作区相对 `run-dir`，不访问运行中任务的控制文件。
+- 批次记录写入显式的工作区相对 `run-dir`。单独使用 `capture` 时，用 `--output` 指定本轮证据文件。
 - 稳定合同由责任成员复用，root 可直接运行固定命令，不为每批重新派模型开发或审计统计流程。
 
 ```sh
@@ -18,6 +18,16 @@ python3 <skill-dir>/scripts/swarm_batch.py check --workspace <project> --run-dir
 python3 <skill-dir>/scripts/swarm_batch.py seal --workspace <project> --run-dir work/<batch> --approval approvals/review.json
 python3 <skill-dir>/scripts/swarm_batch.py usage --log /explicit/native.jsonl --since 2026-11-28T00:00:00Z --until 2026-11-29T00:00:00Z
 ```
+
+### 长命令的回执
+
+当主会话只需判断检查是否通过时，在项目目录运行：
+
+```sh
+python3 <skill-dir>/scripts/swarm_batch.py capture --output work/swarm/regression-01.log -- python3 -m unittest discover -s tests -v
+```
+
+`capture` 把所给程序的标准输出和错误直接写入同一文件，返回前台程序退出时的状态、字节数和绝对路径。运行器若启动后台任务，应等待它们完成后退出，才能取得最终日志大小和检查结论。上层工具能从退出码识别失败。日志目录须已存在，每次尝试使用新文件。失败时用对应检查名或错误位置定位原文；需要语义复核的成员仍按验收范围实读证据。
 
 ### 批次规格与路径
 

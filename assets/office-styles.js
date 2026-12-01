@@ -4,6 +4,7 @@ export const officeStyles = `
     #officeStage>canvas{display:block;width:100%;height:100%;outline:none;image-rendering:pixelated}
     .office-label-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
     .office-person-label{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:82px;min-width:82px;max-width:82px;height:25px;padding:4px 4px;border:2px solid #3b5566;border-radius:3px;background:#0d1822ee;color:#f0f8f4;font:600 11px/1.2 'Cascadia Mono',ui-monospace,Consolas,system-ui,sans-serif;white-space:nowrap;box-shadow:0 3px 0 #05090d,0 6px 12px #0006;transform:translate(-50%,-100%);transition:background .15s,border-color .15s;pointer-events:auto;cursor:pointer}
+    span.office-person-label{cursor:default}
     .office-person-label:active:not(:disabled){transform:translate(-50%,-100%)}
     .office-person-label strong{display:block;overflow:hidden;text-overflow:ellipsis;max-width:83px;font-weight:500}
     .office-person-label small{display:none}

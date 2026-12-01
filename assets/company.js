@@ -34,7 +34,7 @@ function startOffice() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x0a131a, 1);
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
-  renderer.domElement.setAttribute('aria-label', '像素办公室，拖动平移、滚轮缩放、点击成员查看详情');
+  renderer.domElement.setAttribute('aria-label', '像素办公室，拖动平移、滚轮缩放、点击子成员查看会话');
   renderer.domElement.setAttribute('role', 'img');
   renderer.domElement.tabIndex = 0;
   stage.append(renderer.domElement);
@@ -525,13 +525,14 @@ function startOffice() {
     const seed = hash(member.id);
     const { group, body, head, phone, arms, elbows, legs, knees, shins, feet, cup, documentFolder, ring, select, alert } =
       buildActorModel({ THREE, box, colorByStatus, parent: actorGroup }, member, seed);
-    const label = document.createElement('button'); label.className = 'office-person-label';
+    const label = document.createElement(member.isRoot ? 'span' : 'button'); label.className = 'office-person-label';
     const name = document.createElement('strong'), detail = document.createElement('small'); label.append(name, detail); labels.append(label);
     const sleepLabel = document.createElement('span'); sleepLabel.className = 'office-sleep-label'; sleepLabel.textContent = 'zzz'; sleepLabel.hidden = true; sleepLabel.setAttribute('aria-hidden', 'true'); labels.append(sleepLabel); sleepLabels.set(String(member.id), sleepLabel);
     const waitLabel = document.createElement('span'); waitLabel.className = 'office-wait-label'; waitLabel.hidden = true; waitLabel.setAttribute('role', 'img'); waitLabel.setAttribute('aria-label', '等待中，坐在个人工位等候'); labels.append(waitLabel); waitLabels.set(String(member.id), waitLabel);
     const alertLabel = document.createElement('span'); alertLabel.className = 'office-alert-label'; alertLabel.textContent = '!'; alertLabel.hidden = true; alertLabel.setAttribute('role', 'img'); alertLabel.setAttribute('aria-label', '需要关注'); labels.append(alertLabel); alertLabels.set(String(member.id), alertLabel);
     label.dataset.memberId = String(member.id);
-    label.addEventListener('click', event => { if (!event.detail) selectMember(String(member.id), false); });
+    if (member.isRoot) label.setAttribute('role', 'img');
+    else label.addEventListener('click', event => { if (!event.detail) selectMember(String(member.id), false); });
     label.setAttribute('aria-describedby', 'officeTaskTooltip');
     const enter = () => { hoveredId = String(member.id); needsFrame = true; };
     const leave = () => { if (hoveredId === String(member.id)) hoveredId = null; needsFrame = true; };
@@ -603,7 +604,7 @@ function startOffice() {
     window.dispatchEvent(new CustomEvent('swarm-select-member', { detail: { id: null } }));
   }
   function selectMember(id, focus) {
-    const actor = actors.get(id); if (!actor) return;
+    const actor = actors.get(id); if (!actor || (!focus && actor.member.isRoot)) return;
     selectedId = id;
     actors.forEach((a) => { a.select.visible = a.id === id; a.label.classList.toggle('selected', a.id === id); });
     if (focus) {
@@ -633,6 +634,7 @@ function startOffice() {
         actor.lifecycle = null; actor.label.dataset.lifecycle = ''; actor.route = [];
       }
       const newlyHired = !actor || returning;
+      if (member.isRoot && !actor?.member.isRoot && selectedId === id) selectedId = null;
       if (actor && (actor.member.role !== member.role || !!actor.member.isRoot !== !!member.isRoot)) { disposeActor(actor); actors.delete(id); actor = null; }
       if (!actor) { actor = makeActor(member); actors.set(id, actor); }
       if (newlyHired && !initial && !member.isRoot) recruits.push(actor);
@@ -646,7 +648,8 @@ function startOffice() {
       actor.label.dataset.status = member.status || '';
       actor.label.dataset.fullName = fullName;
       actor.label.removeAttribute('title');
-      actor.label.setAttribute('aria-label', `${fullName}，${statusNames[member.status] || '状态未知'}，点击查看详情`);
+      const labelStatus = `${fullName}，${statusNames[member.status] || '状态未知'}`;
+      actor.label.setAttribute('aria-label', member.isRoot ? labelStatus : labelStatus + '，点击查看详情');
       actor.ring.material.color.setHex(colorByStatus[member.status] || 0x9eafbd);
       actor.alert.visible = false; // the error state is shown by the DOM bubble in updateLabels
       actor.cup.visible = false;
@@ -680,7 +683,7 @@ function startOffice() {
     updateRoomCounts();
     stage.dataset.agentCount = String(actors.size);
     empty.style.display = actors.size || departingActors.size ? 'none' : '';
-    say('拖动平移 · 点击角色查看会话');
+    say('拖动平移 · 点击子成员查看会话');
     ingestSubmissions(next.posts);
     if (liveAudit) liveAudit.sync();
     rebuildEdges(); needsFrame = true; if (!active || paused) renderOnce();
@@ -940,13 +943,17 @@ function startOffice() {
           const rect = a.label.getBoundingClientRect(), visible = a.label.style.display !== 'none' && a.label.style.visibility !== 'hidden' && rect.width > 0;
           const current = { position, target, scale, pose, name: a.name.textContent, width: rect.width, height: rect.height,
             left: parseFloat(a.label.style.left), top: parseFloat(a.label.style.top), visible };
-          if (a.member.isRoot) {
+          if (a.member.isRoot || excluded.has(a.id)) {
             a.head.getWorldPosition(projected).project(camera);
-            report.root.screen = [(projected.x + 1) * width / 2, (1 - projected.y) * height / 2];
+            current.screen = [(projected.x + 1) * width / 2, (1 - projected.y) * height / 2];
+          }
+          if (a.member.isRoot) {
+            report.root.screen = current.screen;
             Object.assign(report.root, { position, target, slotKind: a.slotKind, route: (a.delivery?.route || a.route).map(xyz), id: a.id, room: a.room, status: a.member.status, isWatchingTV: !!a.isWatchingTV, isSleeping: !!a.isSleeping, isCalling: !!a.isCalling, delivery: a.delivery?.phase || null, carryingDocument: !!a.document.visible, insideBoss: insideCoordination(a.group.position) });
             if (a.isWatchingTV) { report.root.tvFrames++; if (!r.tv) report.root.tvVisits++; } r.tv = !!a.isWatchingTV;
           } else if (excluded.has(a.id)) {
             const item = report.participants[a.id] ||= { workingSeen: false, workingFrames: 0, sleepingSeen: false, sleepBeforeWorking: false };
+            item.screen = current.screen;
             if (a.isSleeping && !item.workingSeen) item.sleepBeforeWorking = true;
             if (a.member.status === 'working') { item.workingSeen = true; item.workingFrames++; }
             if (a.isSleeping) item.sleepingSeen = true;
@@ -1068,7 +1075,7 @@ function startOffice() {
       overview = false;
     }
     hoveredId = press?.dragged || fingers.size > 1 ? null : e.target.closest('.office-person-label')?.dataset.memberId || pick(e);
-    renderer.domElement.style.cursor = press?.dragged ? 'grabbing' : hoveredId ? 'pointer' : 'grab';
+    renderer.domElement.style.cursor = press?.dragged ? 'grabbing' : hoveredId && !actors.get(hoveredId)?.member.isRoot ? 'pointer' : 'grab';
     needsFrame = true;
   }, true);
   stage.addEventListener('pointerup', e => {
