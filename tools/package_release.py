@@ -16,6 +16,7 @@ RELEASE_FILES = (
     'docs/releases/v1.1.0.md', 'docs/releases/v1.2.0.md', 'docs/releases/v1.3.0.md', 'docs/releases/v1.3.1.md', 'docs/releases/v1.4.0.md', 'docs/releases/v1.4.1.md', 'docs/releases/v1.4.2.md', 'docs/releases/v1.4.3.md', 'docs/releases/v1.4.4.md', 'docs/releases/v1.4.5.md', 'docs/releases/v1.4.6.md', 'references/solo-mode.md', 'docs/releases/v1.5.0.md', 'docs/releases/v1.5.1.md', 'docs/releases/v1.5.2.md', 'references/host-adapters.md',
     'docs/releases/v1.5.3.md', 'docs/releases/v1.6.0.md', 'docs/releases/v1.6.1.md',
     'docs/releases/v1.7.0.md', 'docs/releases/v1.7.1.md', 'docs/releases/v1.7.2.md', 'docs/releases/v1.7.3.md', 'docs/releases/v1.7.4.md', 'docs/releases/v1.7.5.md', 'docs/releases/v1.7.6.md', 'docs/releases/v1.7.7.md',
+    'docs/releases/v1.7.8.md', 'docs/releases/v1.7.9.md', 'docs/releases/v1.8.0.md', 'docs/releases/v2.0.0.md', 'docs/releases/v2.1.0.md',
     'references/event-protocol.md', 'scripts/swarm_events.py', 'tests/test_events_source.py', 'tests/test_delta_push.py', 'tests/hq-delta.cjs', 'tests/test_zcode_usage.py', 'docs/changelog-archive.md', '.ferryignore',
     'tests/browser-support.cjs', 'tests/hq-browser.cjs', 'tests/hq-employment.cjs',
     'tests/hq-grid.cjs', 'tests/hq-grid-exit.cjs', 'tests/hq-control-route.cjs', 'tests/hq-scene-interaction.cjs',
@@ -35,8 +36,15 @@ RELEASE_FILES = (
     'references/batch-scripts.md', 'references/batch-review.md', 'references/natural-batches.md',
     'references/nested-handoff.md', 'references/host-bridge.md', 'references/hq-office.md',
     'references/hq-stages.md', 'tests/test_docs.py', 'references/reading-scope.md',
+    'references/plan-schema.md',
     'agents/zcode/swarm-executor.md', 'agents/zcode/swarm-reviewer.md',
     'scripts/swarm_materials.py', 'tests/test_swarm_materials.py',
+    'scripts/swarm_workspace.py', 'scripts/swarm_ctl.py', 'references/swarm-runtime.md',
+    'scripts/swarm_core.py',
+    'scripts/adapters/__init__.py', 'scripts/adapters/board_base.py',
+    'scripts/adapters/codex_source.py', 'scripts/adapters/events_source.py',
+    'scripts/adapters/profiles.py', 'scripts/adapters/zcode_usage.py',
+    'tests/test_swarm_workspace.py', 'tests/test_swarm_ctl.py', 'tests/test_architecture.py',
 )
 
 
@@ -157,9 +165,34 @@ def build_release(root=ROOT, output_dir=None, source=False):
             'bytes': output.stat().st_size, 'sha256': digest}
 
 
-def install_local(root, destination, store):
+def _validate_skill_name(skill_name):
+    if not isinstance(skill_name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', skill_name):
+        raise ValueError('skill-name must match [A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+    return skill_name
+
+
+def _rewrite_skill_name(skill_bytes, skill_name):
+    text = skill_bytes.decode('utf-8')
+    match = re.match(r'\A---\r?\n(.*?)^---(?:\r?\n|\Z)', text, re.MULTILINE | re.DOTALL)
+    if not match:
+        raise ValueError('SKILL.md frontmatter is missing')
+    updated_body, count = re.subn(
+        r'^name:[^\r\n]*',
+        'name: ' + json.dumps(skill_name),
+        match.group(1),
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise ValueError('SKILL.md frontmatter is missing name')
+    return (text[:match.start(1)] + updated_body + text[match.end(1):]).encode('utf-8')
+
+
+def install_local(root, destination, store, skill_name=None):
     root, destination, store = Path(root).resolve(), Path(destination), Path(store).resolve()
+    resolved_name = _validate_skill_name(skill_name if skill_name is not None else destination.name)
     version, _, _, payload = release_payload(root)
+    payload['SKILL.md'] = _rewrite_skill_name(payload['SKILL.md'], resolved_name)
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in sorted(payload.items())}
     fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     snapshot = store / (version + '-' + fingerprint[:20])
@@ -193,7 +226,7 @@ def install_local(root, destination, store):
         link = Path(temp) / 'entry'
         link.symlink_to(snapshot, target_is_directory=True)
         os.replace(link, destination)
-    return {'installed': str(destination), 'snapshot': str(snapshot), 'version': version}
+    return {'installed': str(destination), 'snapshot': str(snapshot), 'version': version, 'skillName': resolved_name}
 
 
 def main():
@@ -201,10 +234,13 @@ def main():
     parser.add_argument('--source', action='store_true', help='Export a GitHub-ready source handoff without Git history or local data')
     parser.add_argument('--check', action='store_true', help='Validate the complete source scope without publishing files')
     parser.add_argument('--install-local', action='store_true', help='Install a checked single-entry skill snapshot')
+    parser.add_argument('--skill-name', default='swarm', help='Target skill directory under ~/.agents/skills and SKILL.md name (e.g. swarm-factory)')
     args = parser.parse_args()
     if args.install_local:
-        print(json.dumps(install_local(ROOT, Path.home() / '.agents/skills/swarm',
-                                       Path.home() / '.local/share/swarm-factory/installs'), ensure_ascii=False))
+        skill_name = _validate_skill_name(args.skill_name)
+        print(json.dumps(install_local(ROOT, Path.home() / '.agents/skills' / skill_name,
+                                       Path.home() / '.local/share/swarm-factory/installs',
+                                       skill_name=skill_name), ensure_ascii=False))
     elif args.check:
         version, _, _, payload = release_payload()
         print(json.dumps({'version': version, 'files': len(payload), 'ready': True}))

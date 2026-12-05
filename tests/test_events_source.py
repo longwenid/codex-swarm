@@ -221,6 +221,38 @@ class ScopedEventTests(unittest.TestCase):
         self.assertEqual(self.state(board)['totals']['inputTokens'], 3)
         self.assertEqual(host.read.call_count, 1)
 
+    def test_concurrent_writes_path_override_non_root_and_killed_status(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(
+                lambda i: events_module.append(self.file, {
+                    'type': 'message', 'id': 'alice', 'text': ('消息-' + str(i) + '-') * 150,
+                    'rootId': 'host-root', 'runId': 'run-1',
+                }),
+                range(24),
+            ))
+        rows = [json.loads(line) for line in self.file.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(len(rows), 24)
+
+        events2 = self.file.with_name('host-events.jsonl')
+        emit(events2, '--root-id', 'host-root', 'member', '--id', 'alice', '--name', '接口实现', '--role', 'worker')
+        emit(events2, '--root-id', 'host-root', 'member', '--id', 'bob', '--parent', 'host-root', '--path', '/root/custom-bob', '--name', '前端', '--role', 'worker')
+        emit(events2, '--root-id', 'host-root', 'status', '--id', 'alice', '--status', 'killed', '--task', 'done')
+        board = board_module.EventBoard(events2, 'host-root', None, None)
+        state = self.state(board)
+        by_id = {m['id']: m for m in state['members']}
+        self.assertEqual(by_id['alice']['path'], '/root/alice')
+        self.assertEqual(by_id['alice']['status'], 'stopped')
+        self.assertEqual(by_id['alice']['employment'], 'dismissed')
+        self.assertEqual(by_id['bob']['path'], '/root/custom-bob')
+        self.assertEqual(by_id['bob']['parentId'], 'host-root')
+
+        emit(events2, '--root-id', 'host-root', 'member', '--id', 'watchdog', '--name', 'Monitor', '--role', 'monitor')
+        state2 = self.state(board_module.EventBoard(events2, 'host-root', None, None))
+        by_id2 = {m['id']: m for m in state2['members']}
+        self.assertEqual(by_id2['watchdog']['parentId'], 'host-root')
+        self.assertEqual(by_id2['watchdog']['role'], 'monitor')
+
 
 if __name__ == '__main__':
     unittest.main()

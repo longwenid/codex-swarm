@@ -46,7 +46,11 @@ let fixture={members:[makeMember('root',null,'coordinator','waiting'),makeMember
  console.log('dynamic rooms, ownership and expansion passed; checking simultaneous file handoffs');
  await page.waitForFunction(()=>JSON.parse(document.querySelector('#officeStage').dataset.liveAudit || '{}').completedDeliveries>=2,{},{timeout:120000});
  const delivered=await audit();assert.equal(delivered.meetingFrames,0);assert.ok(delivered.deskHandoffCount>=2);assert.equal(delivered.participants.reviewer.room,'review');assert.deepEqual(delivered.participants.author.position,delivered.participants.author.target);assert.deepEqual(delivered.participants.reviewer.position,delivered.participants.reviewer.target);
- console.log('simultaneous worker/verifier handoffs and returns passed');
+ const exchange=JSON.parse(await page.locator('#officeStage').getAttribute('data-last-desk-handoff'));
+ const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+ assert.ok(distance(exchange.position,exchange.desk)>3,'recipient met the courier away from their desk');
+ assert.ok(distance(exchange.position,exchange.senderPosition)<1.45,'both members were within passing distance');
+ console.log('worker and verifier met en route, exchanged files and returned to their desks');
  fixture.posts.push({id:'test-root-author',from:'root',to:['author'],kind:'submission',submissionPath:'/isolated-test/root.md',text:'主控递件测试',at:new Date().toISOString()}, {id:'test-author-root',from:'author',to:['root'],kind:'submission',submissionPath:'/isolated-test/to-root.md',text:'交回主控',at:new Date().toISOString()});
  await page.evaluate(data=>applyState(data),fixture);
  await page.waitForFunction(()=>JSON.parse(document.querySelector('#officeStage').dataset.liveAudit || '{}').completedDeliveries>=4,{},{timeout:120000});
@@ -61,7 +65,7 @@ let fixture={members:[makeMember('root',null,'coordinator','waiting'),makeMember
  await page.locator('#officeRooms button').nth(2).click();assert.equal(await page.locator('#officeRooms button').nth(2).getAttribute('aria-pressed'),'true');
  await page.getByRole('button',{name:'重置视角',exact:true}).click();
  await page.getByRole('tab',{name:'成员',exact:true}).click();assert.equal(await page.locator('#officeStage').getAttribute('data-animation-state'),'hidden');
- await page.getByRole('tab',{name:'Swarm HQ',exact:true}).click();
+ await page.getByRole('tab',{name:'像素工厂',exact:true}).click();
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(700);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
  await page.screenshot({path:output+'/swarm-hq-workflow-mobile.png',fullPage:true});
@@ -72,6 +76,6 @@ let fixture={members:[makeMember('root',null,'coordinator','waiting'),makeMember
  assert.equal(await page.locator('#officeStage').getAttribute('data-room-count'),'1');
  await page.screenshot({path:output+'/swarm-hq-empty.png',fullPage:true});
  assert.deepEqual(errors,[]);
- fs.writeFileSync(output+'/swarm-hq-browser-check.json',JSON.stringify({passed:true,checks:['dynamic 0/4/5 rooms','member ownership','12 agents in one room','stable seats','simultaneous author/verifier handoff and return','root handoff and return','no acceptance room or meetings','role recreation preserves desk','pause/resume','room navigation','hidden view stops','390px no page overflow','reduced motion','empty state'],handoffs:rootDelivered.deskHandoffCount,errors},null,2));
+ fs.writeFileSync(output+'/swarm-hq-browser-check.json',JSON.stringify({passed:true,checks:['dynamic 0/4/5 rooms','member ownership','12 agents in one room','stable seats','simultaneous author/verifier handoff en route and return','root handoff and return','no acceptance room or meetings','role recreation preserves desk','pause/resume','room navigation','hidden view stops','390px no page overflow','reduced motion','empty state'],handoffs:rootDelivered.deskHandoffCount,errors},null,2));
  await browser.close();console.log('All browser checks passed');
 })().catch(error=>{console.error(error);process.exit(1)});

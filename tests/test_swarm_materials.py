@@ -20,10 +20,10 @@ OUTLINE = '# 总纲\n\nintro\n\n## 第一节\nalpha one\nalpha two\n\n## 第二�
 def workspace(folder):
     root = Path(folder)
     (root / 'docs').mkdir()
-    (root / 'docs' / 'outline.md').write_text(OUTLINE, encoding='utf-8')
-    (root / 'docs' / 'notes.txt').write_text('alpha note\nnothing here\n', encoding='utf-8')
+    (root / 'docs' / 'outline.md').write_text(OUTLINE, encoding='utf-8', newline='\n')
+    (root / 'docs' / 'notes.txt').write_text('alpha note\nnothing here\n', encoding='utf-8', newline='\n')
     (root / 'work' / 'swarm' / 'out').mkdir(parents=True)
-    (root / 'work' / 'swarm' / 'out' / 'spec.md').write_text('upstream line\n', encoding='utf-8')
+    (root / 'work' / 'swarm' / 'out' / 'spec.md').write_text('upstream line\n', encoding='utf-8', newline='\n')
     plan = {
         'goal': 'g', 'packet': 'work/swarm/packet.md', 'stages': [{'id': 's', 'title': 't'}], 'sourceRoots': ['docs'],
         'tasks': [
@@ -33,7 +33,7 @@ def workspace(folder):
             {'id': 'r', 'stage': 's', 'owner': 'v', 'role': 'reviewer', 'reviews': ['a'], 'depends_on': ['a'], 'acceptance': ['x'], 'brief': 'b'},
         ],
     }
-    (root / 'plan.json').write_text(json.dumps(plan), encoding='utf-8')
+    (root / 'plan.json').write_text(json.dumps(plan), encoding='utf-8', newline='\n')
     return root, plan
 
 
@@ -56,7 +56,7 @@ class MaterialsTests(unittest.TestCase):
             plan_path = root / 'custom plan.json'
             plan['tasks'][2]['reviews'].append('up')
             plan['tasks'][2]['depends_on'].append('up')
-            plan_path.write_text(json.dumps(plan), encoding='utf-8')
+            plan_path.write_text(json.dumps(plan), encoding='utf-8', newline='\n')
             scripts = Path(mat.__file__).resolve().parent
             env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
             brief = subprocess.check_output([sys.executable, str(scripts / 'swarm_plan.py'),
@@ -70,7 +70,7 @@ class MaterialsTests(unittest.TestCase):
                 receipt = subprocess.check_output(args, cwd=root, env=env, encoding='utf-8')
                 return json.loads(receipt)
 
-            (root / '关键词文件.txt').write_text('alpha\n', encoding='utf-8')
+            (root / '关键词文件.txt').write_text('alpha\n', encoding='utf-8', newline='\n')
             result = run_brief_command('必读：')
             self.assertIn(result['output'], brief)
             self.assertIn('完整读取原件', brief)
@@ -84,7 +84,7 @@ class MaterialsTests(unittest.TestCase):
             root, plan = workspace(folder)
             source = root / 'docs' / 'long.txt'
             content = 'FIRST\n' + 'x' * 125_000 + '\nLAST\n'
-            source.write_text(content, encoding='utf-8')
+            source.write_text(content, encoding='utf-8', newline='\n')
             plan['tasks'][1]['reads'] = ['docs/long.txt#L2', 'docs/long.txt#L3', 'docs/long.txt']
             plan['tasks'][1]['read_budget_chars'] = 1
             result = mat.materials(plan, 'a', root)
@@ -102,7 +102,7 @@ class MaterialsTests(unittest.TestCase):
             plan['tasks'][1]['reads'] = ['work/swarm/out/missing.md']
             with self.assertRaisesRegex(ValueError, 'upstream products'):
                 mat.materials(plan, 'a', root)
-            (root / 'work/swarm/out/missing.md').write_text('upstream content', encoding='utf-8')
+            (root / 'work/swarm/out/missing.md').write_text('upstream content', encoding='utf-8', newline='\n')
             self.assertEqual(mat.materials(plan, 'a', root)['sources'], 1)
 
     def test_reviewer_and_first_pass_search_use_original_file_references(self):
@@ -144,7 +144,7 @@ class ExtractTests(unittest.TestCase):
             root, plan = workspace(folder)
             large = root / 'docs' / 'large.txt'
             content = ('needle ' + 'x' * 200 + '\n') * 65 + 'x' * 2_050_000 + '\nneedle last\nEND\n'
-            large.write_text(content, encoding='utf-8')
+            large.write_text(content, encoding='utf-8', newline='\n')
             plan['sourceRoots'] = ['docs', str(large)]
             first = mat.extract(plan, 'a', ['needle'], None, root)
             second = mat.extract(plan, 'a', ['needle'], None, root)
@@ -177,10 +177,10 @@ class ExtractTests(unittest.TestCase):
             out = root / mat.MATERIALS_DIR
             out.mkdir()
             old_output = out / 'a.extract-1.md'
-            old_output.write_text('previous partial output\n', encoding='utf-8')
+            old_output.write_text('previous partial output\n', encoding='utf-8', newline='\n')
             (out / 'a.extract-state.json').write_text(
                 json.dumps({'calls': 1, 'returned': {'docs/notes.txt': [1], 'docs/outline.md': [6, 7]}}),
-                encoding='utf-8')
+                encoding='utf-8', newline='\n')
 
             result = mat.extract(plan, 'a', ['alpha'], None, root)
             self.assertEqual(result['hits'], 3)
@@ -192,7 +192,7 @@ class ExtractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root, plan = workspace(folder)
             patterns = root / 'patterns.txt'
-            patterns.write_text('alpha\n', encoding='utf-8')
+            patterns.write_text('alpha\n', encoding='utf-8', newline='\n')
             args = [str(root / 'plan.json'), '--task', 'a', '--workspace', str(root)]
             buffer = io.StringIO()
             with contextlib.redirect_stdout(buffer):
@@ -208,7 +208,7 @@ class ExtractTests(unittest.TestCase):
                 code = mat.main(['materials', *args, '--max-chars', '1'])
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(buffer.getvalue())['sources'], 1)
-            patterns.write_text('nothing-matches\n', encoding='utf-8')
+            patterns.write_text('nothing-matches\n', encoding='utf-8', newline='\n')
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(mat.main(['extract', *args, '--patterns-file', str(patterns)]), 3)
             with contextlib.redirect_stdout(io.StringIO()) as buffer:
@@ -225,7 +225,7 @@ class ReadingCliTests(unittest.TestCase):
         self.scripts = Path(mat.__file__).parent
 
     def cli(self, *args, code=0, script='swarm_materials.py'):
-        (self.root / 'plan.json').write_text(json.dumps(self.plan), encoding='utf-8')
+        (self.root / 'plan.json').write_text(json.dumps(self.plan), encoding='utf-8', newline='\n')
         result = subprocess.run([sys.executable, str(self.scripts / script), *args], cwd=self.root, capture_output=True)
         self.assertEqual(result.returncode, code, (result.stdout, result.stderr))
         return result.stdout
@@ -235,7 +235,7 @@ class ReadingCliTests(unittest.TestCase):
 
     def test_focused_reads_union_related_full_source_and_full_override(self):
         lines = [f'unit {n}\n' for n in range(1, 11)]
-        (self.root / 'units.txt').write_text(''.join(lines), encoding='utf-8')
+        (self.root / 'units.txt').write_text(''.join(lines), encoding='utf-8', newline='\n')
         self.task.update(readMode='focused', reads=['units.txt#L7-L8', 'units.txt#L2-L4', 'units.txt#L4-L5',
                                                    'docs/notes.txt'])
         text = self.read().decode('utf-8')
@@ -296,17 +296,17 @@ class ReadingCliTests(unittest.TestCase):
         args = ['--expect-sources', index['sourceVersion']]
         self.assertIn(b'alpha two', self.read(*args))
         target = self.root / 'docs/outline.md'
-        target.write_text('inserted line\n' + OUTLINE, encoding='utf-8')
+        target.write_text('inserted line\n' + OUTLINE, encoding='utf-8', newline='\n')
         self.assertIn('focused source changed', json.loads(self.read(*args, code=2))['error'])
         self.assertIn(b'inserted line', self.read(*args, '--full'))
         self.cli('materials', 'plan.json', '--task', 'a')
         self.assertIn('changed since dispatch', json.loads(self.read(*args, code=2))['error'])
-        target.write_text('short', encoding='utf-8')
+        target.write_text('short', encoding='utf-8', newline='\n')
         self.assertIn(b'short', self.read(*args, '--full'))
 
     def test_map_has_bounded_receipt_complete_persistent_index_and_paging(self):
         routes = self.root / 'routes.md'
-        routes.write_text(''.join(f'## Route {n:04d}\n' for n in range(1, 2001)), encoding='utf-8')
+        routes.write_text(''.join(f'## Route {n:04d}\n' for n in range(1, 2001)), encoding='utf-8', newline='\n')
         raw = self.cli('map', 'routes.md')
         short = json.loads(raw)
         self.assertEqual((short['files'], short['sections']), (1, 2000))
@@ -329,14 +329,14 @@ class ReadingCliTests(unittest.TestCase):
         self.task.update(reads=['external.schema#L1'], keywords=['needle'])
         extensions = ['java', 'kt', 'swift', 'go', 'rs', 'c', 'cpp', 'h']
         for suffix in extensions:
-            (self.root / f'docs/object.{suffix}').write_text('needle\n', encoding='utf-8')
+            (self.root / f'docs/object.{suffix}').write_text('needle\n', encoding='utf-8', newline='\n')
         build = self.root / 'docs/build'
         build.mkdir()
-        (build / 'ignored.kt').write_text('needle', encoding='utf-8')
+        (build / 'ignored.kt').write_text('needle', encoding='utf-8', newline='\n')
         (self.root / 'docs/noexec.py').write_bytes(b'needle\n\x00binary')
         (self.root / 'docs/unknown.xyz').write_bytes(b'needle')
         nohit = self.root / 'docs/nohit.go'
-        nohit.write_text('other A', encoding='utf-8')
+        nohit.write_text('other A', encoding='utf-8', newline='\n')
         for mode in ('full', 'focused'):
             with self.subTest(mode=mode):
                 self.task['readMode'] = mode
@@ -402,7 +402,7 @@ class RunIsolationCliTests(unittest.TestCase):
                 return result.stdout
 
             def prepare(path):
-                (root / path).write_text(json.dumps(plan), encoding='utf-8')
+                (root / path).write_text(json.dumps(plan), encoding='utf-8', newline='\n')
                 brief = cli('swarm_plan.py', 'brief', path, '--task', 'a')
                 receipt = json.loads(cli('swarm_materials.py', 'materials', path, '--task', 'a'))
                 self.assertIn(receipt['output'], brief)
@@ -416,7 +416,7 @@ class RunIsolationCliTests(unittest.TestCase):
             self.assertNotEqual(first_path, root / second['output'])
             self.assertNotEqual(first_report, second_report)
             self.assertNotEqual(first['evidence']['output'], second['evidence']['output'])
-            (root / 'state.json').write_text('{"members":[]}', encoding='utf-8')
+            (root / 'state.json').write_text('{"members":[]}', encoding='utf-8', newline='\n')
             summary = json.loads(cli('swarm_plan.py', 'verify', 'a.json', '--state', 'state.json'))['notes']
             self.assertTrue(any('1 search call(s)' in note for note in summary))
             old_key = first_path.parent.name

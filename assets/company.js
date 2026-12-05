@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { retainedStages, controlTransitionRoute, planOffice, workstationRoute, isEmployed, companyEntrance, arrivalRoute, departureRoute } from './office-layout.js';
+import { retainedStages, controlTransitionRoute, planOffice, workstationRoute, handoffRoute, isEmployed, companyEntrance, arrivalRoute, departureRoute } from './office-layout.js';
 import { officeStyles } from './office-styles.js';
 import { createProps } from './office-props.js';
 import { buildActorModel } from './office-actor.js';
@@ -18,7 +18,7 @@ function startOffice() {
   let layoutSignature = '', officePlan = null;
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'low-power' });
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
   } catch (error) {
     stage.dataset.webglState = 'failed';
     stage.dataset.animationState = 'unavailable';
@@ -32,8 +32,8 @@ function startOffice() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
-  renderer.domElement.setAttribute('aria-label', '像素办公室，拖动平移、滚轮缩放、点击子成员查看会话');
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+  renderer.domElement.setAttribute('aria-label', '像素车间，拖动平移、滚轮缩放、点击子成员查看会话');
   renderer.domElement.setAttribute('role', 'img');
   renderer.domElement.tabIndex = 0;
   stage.append(renderer.domElement);
@@ -49,19 +49,19 @@ function startOffice() {
   const tooltipName = document.createElement('strong'), tooltipTask = document.createElement('p'); taskTooltip.append(tooltipName, tooltipTask); document.body.append(taskTooltip);
   const empty = document.createElement('div');
   empty.className = 'office-empty';
-  empty.textContent = '主控首格已就位 · 添加工作环节后逐格扩展';
+  empty.textContent = '尚无在职成员';
   stage.append(empty);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color();
+  renderer.setClearColor(0x000000, 0);
   scene.fog = new THREE.Fog(0xffffff, 70, 150);
   const palettes = {
-    light: { sky: 0xfff5dd, bounce: 0xb9c7b3, sun: 0xffefcb, rim: 0xffdcad, fill: 0xc5e3dd,
-      plinth: 0x82958b, wall: 0xaebbb0, floor: 0xc6c8ae, hall: 0xb5bfae, hallTile: 0xbcc5b6,
-      signEdge: 0x827759, signFace: '#e7dec4', signInk: '#24342b' },
-    dark: { sky: 0x9fc4ff, bounce: 0x2a2438, sun: 0xffd9a8, rim: 0xc4a8db, fill: 0x84c4d7,
-      plinth: 0x152027, wall: 0x32434a, floor: 0x283238, hall: 0x293a40, hallTile: 0x2d3e44,
-      signEdge: 0x293530, signFace: '#33413e', signInk: '#f1e6cc' }
+    light: { sky: 0xfff1db, bounce: 0xb3bac4, sun: 0xffe7c7, rim: 0xffe0bd, fill: 0xc7ddec,
+      plinth: 0x596f7d, brick: 0xc18b69, floor: 0xd3c8a7, joint: 0xb1a88d, hall: 0x738a91,
+      glass: 0x80b7bb, reflection: 0xc7e0d7, floorInk: '#7a725c', signEdge: 0x2f4153, signFace: '#27394a', signInk: '#ffefcf' },
+    dark: { sky: 0xa9c7ef, bounce: 0x4a4c66, sun: 0xffdbb4, rim: 0x91adc9, fill: 0x9bb7d6,
+      plinth: 0x354655, brick: 0x9b6d58, floor: 0x8c958f, joint: 0x737e7d, hall: 0x4c6375,
+      glass: 0xf2c883, reflection: 0xf8e1b7, floorInk: '#ced4cc', signEdge: 0x233448, signFace: '#243347', signInk: '#fff0cb' }
   };
   let palette;
   // Keep every dynamically added room visible at the overview scale.
@@ -81,7 +81,7 @@ function startOffice() {
     overview = true;
     const distance = Math.max(1, Math.hypot(floorWidth, grid.bottom - grid.currentTop) / 50);
     controls.target.set((grid.west + grid.east) / 2, 1.1, (grid.currentTop + grid.bottom) / 2);
-    camera.position.copy(controls.target).add(new THREE.Vector3(26.5, 33, 34.4).multiplyScalar(distance));
+    camera.position.copy(controls.target).add(new THREE.Vector3(19, 30, 37).multiplyScalar(distance));
     camera.zoom = 1;
     camera.far = Math.max(1000, 150 * distance);
     scene.fog.near = 70 * distance; scene.fog.far = 150 * distance;
@@ -93,9 +93,9 @@ function startOffice() {
   };
   let needsFrame = true;
   home();
-  const skylight = new THREE.HemisphereLight(0xffffff, 0xffffff, 1.9);
+  const skylight = new THREE.HemisphereLight(0xffffff, 0xffffff, 1.65);
   scene.add(skylight);
-  const sun = new THREE.DirectionalLight(0xffffff, 3.0);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.55);
   sun.position.set(-10, 22, 16);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -123,7 +123,6 @@ function startOffice() {
     mesh.castShadow = shadow; mesh.receiveShadow = true; parent.add(mesh); return mesh;
   };
   const glow = (parent, x, y, z, w, h, d, color) => { const m = box(parent, x, y, z, w, h, d, color, false); m.material = mat(color, true); return m; };
-  const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
   const cylinder = (parent, x, y, z, r, h, color) => {
     const mesh = new THREE.Mesh(cylinderGeometry, mat(color));
     mesh.position.set(x, y, z); mesh.scale.set(r, h, r); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh;
@@ -131,51 +130,104 @@ function startOffice() {
   const staticGroup = new THREE.Group(); scene.add(staticGroup);
   const textTextures = [];
   const layoutMaterials = [];
-  const { tiled, sign, plant, roomDetails, desk, officeChair, executiveDesk } = createProps({ THREE, box, glow, cylinder, mat, mix, boxGeometry, staticGroup, textTextures, layoutMaterials });
+  const { workshopShell, boiler, printingPress, inkRack, proofingPress, paperStock, floorMark, desk, officeChair, executiveDesk } =
+    createProps({ THREE, box, glow, cylinder, boxGeometry, staticGroup, textTextures, layoutMaterials });
+
+  // The transparent ground receives shadows and lets the drafting grid show through.
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: .19 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground, sun.target);
+
+  let proofSheet = null;
   function clearArchitecture() {
+    proofSheet?.removeFromParent();
+    for (const child of staticGroup.children) if (child.isInstancedMesh) child.dispose();
     staticGroup.clear();
     for (const texture of textTextures.splice(0)) texture.dispose();
     for (const material of layoutMaterials.splice(0)) material.dispose();
   }
+  function batchArchitecture() {
+    // Solid blocks share geometry and differ only in colour. Keep textured signs separate.
+    staticGroup.updateMatrixWorld(true);
+    const batches = new Map();
+    staticGroup.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.material.isMeshStandardMaterial || mesh.material.emissive.getHex()) return;
+      const key = mesh.geometry.uuid + mesh.castShadow;
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key).push(mesh);
+    });
+    for (const meshes of batches.values()) {
+      const batch = new THREE.InstancedMesh(meshes[0].geometry, mat(0xffffff), meshes.length);
+      batch.castShadow = meshes[0].castShadow; batch.receiveShadow = true;
+      meshes.forEach((mesh, index) => {
+        batch.setMatrixAt(index, mesh.matrixWorld); batch.setColorAt(index, mesh.material.color);
+        mesh.removeFromParent();
+      });
+      staticGroup.add(batch);
+    }
+  }
   function buildArchitecture(plan) {
     clearArchitecture();
-    const centerZ = (grid.currentTop + grid.bottom) / 2, centerX = (grid.west + grid.east) / 2, depth = grid.bottom - grid.currentTop;
-    // Build only occupied cells and the spine; an odd final cell leaves no fake hall opposite it.
-    box(staticGroup, 0, -.5, centerZ, plan.hallway, .8, depth, palette.plinth);
-    tiled(box(staticGroup, 0, -.06, centerZ, plan.hallway, .12, depth, palette.hall), plan.hallway, depth, new THREE.Color(palette.hall), new THREE.Color(palette.hallTile));
-    for (const room of plan.rooms) {
-      const apron = room.back + room.d < plan.bottom - 1 ? 1.4 : .55;
-      box(staticGroup, room.x, -.5, room.z + apron / 2, room.w, .8, room.d + apron, palette.plinth);
-      box(staticGroup, room.x, -.06, room.z + apron / 2, room.w, .12, room.d + apron, palette.hall);
-      const tintA = mix(room.color, palette.floor, .93), tintB = mix(room.color, palette.floor, .92);
-      tiled(box(staticGroup, room.x, .015, room.z, room.w, .1, room.d, palette.floor), room.w, room.d, tintA, tintB);
-      box(staticGroup, room.x, .55, room.back, room.w, 1.1, .16, palette.wall);
-      box(staticGroup, room.x + Math.sign(room.x) * room.w / 2, .3, room.z, .16, .6, room.d, palette.wall);
-      sign(room, palette);
-      plant(room.x + Math.sign(room.x) * 4.8, room.back + .85);
-      roomDetails(room, palette.floor);
+    const centerZ = (grid.currentTop + grid.bottom) / 2, depth = grid.bottom - grid.currentTop;
+    const centerX = (grid.west + grid.east) / 2;
+    ground.position.set(centerX, -.96, centerZ); ground.scale.set(floorWidth + 48, depth + 48, 1);
+    sun.target.position.set(centerX, 0, centerZ);
+    sun.position.set(centerX - 12, 23, centerZ + 15);
+    const span = Math.max(17, Math.hypot(floorWidth, depth) / 2 + 4);
+    Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: span + 65 });
+    sun.shadow.camera.updateProjectionMatrix();
+
+    box(staticGroup, 0, -.44, centerZ, plan.hallway, .90, depth, palette.plinth);
+    box(staticGroup, 0, .025, centerZ, plan.hallway, .08, depth, palette.hall);
+    for (const side of [-1,1]) {
+      box(staticGroup, side * 1.36, .072, centerZ, .09, .012, depth - .15, 0xf1ce88, false);
     }
-    const entrance = companyEntrance(plan);
-    glow(staticGroup, entrance.x, .11, entrance.z - .25, 1.9, .04, .5, 0x3fe0b4);
-    for (const side of [-1, 1]) glow(staticGroup, side * .24, .14, entrance.z - .25, .1, .02, .32, 0xffffff);
+    for (let z = plan.top + .8; z < plan.bottom - .6; z += 1.7)
+      box(staticGroup, 0, .076, z, .09, .012, .62, 0xf3ddaa, false);
+    for (const room of plan.rooms) {
+      box(staticGroup, room.x, -.47, room.z, room.w, .91, room.d, palette.plinth);
+      box(staticGroup, room.x, -.72, room.z, room.w + .12, .14, room.d + .12, 0x34495d);
+      const floor = new THREE.Color(palette.floor).lerp(new THREE.Color(room.color), .12);
+      box(staticGroup, room.x, -.017, room.z, room.w + .07, .16, room.d + .07, floor.getHex());
+      workshopShell(room, palette);
+      if (room.isControl) {
+        boiler(room);
+        proofSheet = proofingPress(room);
+        scene.add(proofSheet);
+      } else {
+        printingPress(room);
+        paperStock(room);
+      }
+      floorMark(room, palette);
+      inkRack(room);
+    }
+    const gate = companyEntrance(plan);
+    box(staticGroup, 0, .079, gate.z - .34, 2.55, .018, .52, 0x33495b);
+    for (let i = -3; i <= 3; i++) {
+      const stripe = box(staticGroup, i * .33, .093, gate.z - .34, .15, .012, .44, 0xf2bb70, false);
+      stripe.rotation.y = -.42;
+    }
+    batchArchitecture();
   }
 
-  // The first grid cell contains the control desk and a compact rest corner.
-  const television = new THREE.Group(); television.position.set(3.2, 0, 0); scene.add(television);
-  box(television, 0, .51, 0, 2.4, 1.02, .8, 0x2b3646);
-  box(television, 0, 1.57, 0, 2.25, 1.38, .18, 0x10161e);
-  glow(television, 0, 1.58, .105, 2.03, 1.14, .025, 0x1b6f80);
+  // A cabinet-mounted waveform monitor faces the control room's break chair.
+  const television = new THREE.Group(); scene.add(television);
+  box(television, 0, .40, 0, 2.30, .8, .77, 0x465967);
+  box(television, 0, .83, 0, 2.40, .12, .85, 0xdab98d);
+  box(television, 0, 1.49, 0, 2.18, 1.28, .40, 0x344859);
+  glow(television, -.05, 1.50, .217, 1.85, .96, .05, 0x304e59);
   const tvPixels = [];
-  for (let i = 0; i < 10; i++) {
-    const x = -.81 + (i % 5) * .4, y = 1.32 + Math.floor(i / 5) * .43;
-    const pixel = box(television, x, y, .13, .26, .24, .018, i % 3 ? 0x5dffd0 : 0xffd27a, false); pixel.material = mat(i % 3 ? 0x5dffd0 : 0xffd27a, true);
-    tvPixels.push({ pixel, x });
+  for (let i = 0; i < 9; i++) {
+    const pixel = glow(television, -.79 + i * .18, 1.48, .25, .12, .35, .023, i < 6 ? 0xb7d6af : 0xe7a069);
+    tvPixels.push(pixel);
   }
   let lastTVBeat = -1;
   function updateTelevision() {
     if (reduced || paused || !active) return;
     const beat = Math.floor(elapsed * 2); if (beat === lastTVBeat) return; lastTVBeat = beat;
-    tvPixels.forEach(({pixel, x}, index) => { pixel.position.x = x + ((beat + index) % 3 - 1) * .035; });
+    tvPixels.forEach((pixel, index) => {
+      pixel.scale.y = .14 + Math.abs(Math.sin(index * .81 + beat * .22)) * .53;
+      pixel.position.y = 1.15 + pixel.scale.y / 2;
+    });
     stage.dataset.tvFrame = String(beat);
   }
 
@@ -291,8 +343,13 @@ function startOffice() {
         const key = JSON.stringify([room.id, slot]); wantedSeats.add(key);
         let station = seatFurniture.get(key);
         if (!station) {
-          station = { furniture: desk(room.color), target: new THREE.Vector3(), scale: 1, kind: 'desk' };
-          scene.add(station.furniture); seatFurniture.set(key, station);
+          station = { target: new THREE.Vector3(), scale: 1, kind: 'desk' };
+          seatFurniture.set(key, station);
+        }
+        if (station.color !== room.color) {
+          station.furniture?.removeFromParent();
+          station.furniture = desk(room.color); station.color = room.color;
+          scene.add(station.furniture);
         }
         station.roomId = room.id; station.target.set(position.x, .09, position.z);
         station.furniture.position.set(position.x, .09, position.z - .86); station.furniture.rotation.y = Math.PI;
@@ -355,7 +412,7 @@ function startOffice() {
     stages.forEach((stageInfo, index) => {
       const button = document.createElement('button'); button.className = 'room-nav-item'; button.setAttribute('aria-pressed', 'false');
       button.style.setProperty('--room-color', '#' + rooms[stageInfo.id].color.toString(16).padStart(6, '0'));
-      const number = document.createElement('span'); number.className = 'room-nav-number'; number.textContent = stageInfo.isControl ? '主' : String(index).padStart(2, '0');
+      const number = document.createElement('span'); number.className = 'room-nav-number'; number.textContent = stageInfo.isControl ? 'HQ' : String(index).padStart(2, '0');
       const title = document.createElement('strong'); title.textContent = stageInfo.title;
       const count = document.createElement('small'); count.dataset.roomId = stageInfo.id;
       button.append(number, title, count); button.title = '定位到 ' + stageInfo.title;
@@ -365,7 +422,7 @@ function startOffice() {
         nav.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
         controls.target.set(room.x, .3, room.z);
         const distance = Math.max(1, Math.hypot(floorWidth, grid.bottom - grid.currentTop) / 50);
-        camera.position.copy(controls.target).add(new THREE.Vector3(26.5, 33, 34.4).multiplyScalar(distance));
+        camera.position.copy(controls.target).add(new THREE.Vector3(19, 30, 37).multiplyScalar(distance));
         controls.update();
         const view = camera.matrixWorld.elements;
         const projectedW = Math.abs(view[0]) * room.w + Math.abs(view[2]) * room.d;
@@ -391,7 +448,7 @@ function startOffice() {
     actor.coffee = null; actor.coffeeRequest = null; actor.isDrinkingCoffee = false; actor.cup.visible = false;
     if (hadBreak && !actor.delivery) {
       if (reduced || paused || actor.member.isRoot) { actor.group.position.copy(actor.target); actor.route = []; }
-      else actor.route = deliveryRoute(actor, actor.target, actor.group.scale.x, false, actor.slotKind);
+      else actor.route = routeToStation(actor, actor.target, actor.slotKind);
     }
   }
 
@@ -447,16 +504,17 @@ function startOffice() {
     const room = officePlan?.rooms[0];
     return !!room && v.z >= room.back && v.z <= room.back + room.d && Math.abs(v.x - room.x) <= room.w / 2;
   };
-  function deliveryRoute(actor, destination, destinationScale, visiting = false, destinationKind = 'desk') {
+  function routeToStation(actor, destination, destinationKind) {
     const atExecutive = actor.group.position.distanceTo(rootDesk.target) < .2;
     const toExecutive = destination.distanceTo(rootDesk.target) < .2;
-    return workstationRoute(actor.group.position, destination, visiting,
+    return workstationRoute(actor.group.position, destination, false,
       toExecutive ? 'executive' : destinationKind, atExecutive ? 'executive' : actor.slotKind, officePlan)
       .map(point => new THREE.Vector3(point.x, .09, point.z));
   }
   function returnFromDelivery(actor) {
     const delivery = actor.delivery; delivery.phase = 'return'; delivery.returnTarget = actor.target.clone();
-    delivery.route = deliveryRoute(actor, actor.target, actor.group.scale.x, false, actor.slotKind); actor.document.visible = false;
+    delivery.route = actor.group.position.distanceTo(actor.target) > .05 ? routeToStation(actor, actor.target, actor.slotKind) : [];
+    actor.document.visible = false;
   }
   function approachRecipient(actor) {
     const delivery = actor.delivery;
@@ -464,7 +522,9 @@ function startOffice() {
     if (delivery.index >= delivery.targets.length) { returnFromDelivery(actor); return; }
     const recipient = actors.get(delivery.targets[delivery.index]);
     delivery.phase = 'outbound'; delivery.recipient = recipient.id;
-    delivery.route = deliveryRoute(actor, recipient.target, recipient.group.scale.x, true, recipient.slotKind);
+    delivery.recipientPosition = recipient.group.position.clone();
+    delivery.route = handoffRoute(officePlan, actor.group.position, delivery.recipientPosition)
+      .map(point => new THREE.Vector3(point.x, .09, point.z));
   }
   function updateDelivery(actor, dt) {
     if (reduced) {
@@ -480,32 +540,28 @@ function startOffice() {
     if (!actor.delivery) {
       const queue = deliveryQueues.get(actor.id);
       while (queue?.length && queue[0].expires < Date.now()) queue.shift();
-      if (!queue?.length || actor.route.length || actor.coffee) return;
+      if (!queue?.length || actor.coffee) return;
       actor.delivery = { ...queue.shift(), index: 0, phase: 'outbound', route: [], handed: 0 };
       approachRecipient(actor);
     }
     const delivery = actor.delivery;
     if (delivery.phase === 'return' && delivery.returnTarget.distanceTo(actor.target) > .05) returnFromDelivery(actor);
-    if (!delivery.route.length && delivery.phase === 'outbound') {
+    if (delivery.phase === 'outbound' || delivery.phase === 'handoff') {
       const recipient = actors.get(delivery.recipient);
-      if (!recipient) { delivery.index++; approachRecipient(actor); }
-      else if (actor.group.position.distanceTo(recipient.target) > 2.2) {
-        delivery.route = deliveryRoute(actor, recipient.target, 1, true, recipient.slotKind);
-      } else { delivery.phase = 'handoff'; delivery.hold = 0; }
+      if (!recipient) { delivery.index++; approachRecipient(actor); return; }
+      if (delivery.recipientPosition.distanceTo(recipient.group.position) > .24) approachRecipient(actor);
+      if (delivery.phase === 'outbound' && !delivery.route.length) { delivery.phase = 'handoff'; delivery.hold = 0; }
     }
     if (delivery.phase === 'handoff') {
       const recipient = actors.get(delivery.recipient);
-      if (!recipient) { delivery.index++; approachRecipient(actor); }
-      else {
-        delivery.hold += dt;
-        if (delivery.hold >= 1.1) {
-          delivery.handed++;
-          stage.dataset.deskHandoffCount = String(Number(stage.dataset.deskHandoffCount || 0) + 1);
-          stage.dataset.lastDeskHandoff = JSON.stringify({ id: delivery.id, from: actor.id, to: recipient.id, room: recipient.room, desk: [recipient.target.x, recipient.target.z] });
-          if (actor.member.isRoot) { stage.dataset.rootHandoffCount = String(Number(stage.dataset.rootHandoffCount) + 1); stage.dataset.lastRootHandoff = delivery.id; }
-          delivery.index++;
-          if (delivery.index < delivery.targets.length) approachRecipient(actor); else returnFromDelivery(actor);
-        }
+      delivery.hold += dt;
+      if (delivery.hold >= 1.1) {
+        delivery.handed++;
+        stage.dataset.deskHandoffCount = String(Number(stage.dataset.deskHandoffCount || 0) + 1);
+        stage.dataset.lastDeskHandoff = JSON.stringify({ id: delivery.id, from: actor.id, to: recipient.id, room: recipient.room, desk: [recipient.target.x, recipient.target.z], position: [recipient.group.position.x, recipient.group.position.z], senderPosition: [actor.group.position.x, actor.group.position.z] });
+        if (actor.member.isRoot) { stage.dataset.rootHandoffCount = String(Number(stage.dataset.rootHandoffCount) + 1); stage.dataset.lastRootHandoff = delivery.id; }
+        delivery.index++;
+        approachRecipient(actor);
       }
     } else if (delivery.phase === 'return' && !delivery.route.length) {
       delivery.phase = 'settling'; actor.route = [];
@@ -668,7 +724,7 @@ function startOffice() {
         if (actor.room === null || reduced) { actor.group.position.copy(target); actor.route = []; }
         else {
           const direct = actor.member.isRoot && !actor.delivery ? controlTransitionRoute(officePlan, actor.group.position, target) : null;
-          actor.route = direct ? direct.map(point => new THREE.Vector3(point.x, .09, point.z)) : deliveryRoute(actor, target, station.scale, false, station.kind);
+          actor.route = direct ? direct.map(point => new THREE.Vector3(point.x, .09, point.z)) : routeToStation(actor, target, station.kind);
         }
         actor.target.copy(target);
       }
@@ -683,7 +739,7 @@ function startOffice() {
     updateRoomCounts();
     stage.dataset.agentCount = String(actors.size);
     empty.style.display = actors.size || departingActors.size ? 'none' : '';
-    say('拖动平移 · 点击子成员查看会话');
+    say('拖动平移 · 滚轮缩放 · 点击成员查看会话');
     ingestSubmissions(next.posts);
     if (liveAudit) liveAudit.sync();
     rebuildEdges(); needsFrame = true; if (!active || paused) renderOnce();
@@ -711,14 +767,18 @@ function startOffice() {
       p.needsUpdate = true;
     }
   }
-  function animateActor(actor, dt) {
-    cancelLegacyCoffee(actor); if (!actor.lifecycle) updateDelivery(actor, dt);
+  function animateActor(actor, dt, sender) {
     actor.sleepBlend ??= 0;
-    if (actor.member.isRoot) updateTelevision();
+    if (actor.member.isRoot) {
+      updateTelevision();
+      if (proofSheet && actor.member.status === 'working' && !paused && !reduced)
+        proofSheet.position.x = officePlan.rooms[0].x - 4.04 + (elapsed * .70 % 3.15);
+    }
     const delivery = actor.delivery;
     const delivering = !!actor.lifecycle || !!delivery && delivery.phase !== 'settling';
     const route = delivery ? delivery.route : actor.route;
-    const moving = route.length > 0;
+    const moving = route.length > 0 && !sender;
+    const exchanging = delivering || !!sender;
     const besideExecutiveDesk = actor.member.isRoot && insideCoordination(actor.group.position)
       && Math.abs(actor.group.position.z - rootDesk.target.z) < .12
       && actor.group.position.x < rootDesk.target.x + 2;
@@ -732,8 +792,9 @@ function startOffice() {
       if (distance < dt * 2.6 + .025) { actor.group.position.copy(waypoint); route.shift(); }
       else { actor.group.position.addScaledVector(delta, dt * 2.6 / distance); actor.group.rotation.y = Math.atan2(-delta.x, -delta.z); }
     } else {
-      const recipient = delivery?.phase === 'handoff' ? actors.get(delivery.recipient) : null;
-      const facing = recipient ? Math.atan2(actor.group.position.x - recipient.target.x, actor.group.position.z - recipient.target.z) : 0;
+      const partner = delivery?.phase === 'handoff' ? actors.get(delivery.recipient) : sender;
+      const position = partner?.group.position;
+      const facing = position ? Math.atan2(actor.group.position.x - position.x, actor.group.position.z - position.z) : 0;
       actor.group.rotation.y = reduced || paused ? facing : THREE.MathUtils.lerp(actor.group.rotation.y, facing, Math.min(1, dt * 8));
     }
     actor.body.position.y = 0; actor.body.rotation.set(0, 0, 0); actor.head.rotation.set(0, 0, 0);
@@ -741,8 +802,8 @@ function startOffice() {
     actor.legs.forEach(l => l.rotation.set(0, 0, 0)); actor.knees.forEach(l => l.rotation.set(0, 0, 0));
     const tvRest = rootIdle(actor.member) && actor.slotKind === 'tv';
     const relaxing = tvRest;
-    const sleeping = !moving && !delivering && !actor.coffee && actor.slotKind === 'desk' && isDormant(actor.member);
-    const sitting = !moving && !delivering && !sleeping && actor.slotKind !== 'queue' && (['working', 'waiting'].includes(status) || relaxing);
+    const sleeping = !moving && !exchanging && !actor.coffee && actor.slotKind === 'desk' && isDormant(actor.member);
+    const sitting = !moving && !exchanging && !sleeping && actor.slotKind !== 'queue' && (['working', 'waiting'].includes(status) || relaxing);
     const drinking = false;
     actor.cup.visible = drinking;
     actor.seated = reduced || paused ? Number(sitting) : THREE.MathUtils.damp(actor.seated, Number(sitting), 12, dt);
@@ -796,7 +857,7 @@ function startOffice() {
       actor.elbows[0].rotation.x = handing ? .55 : 1.15;
       actor.document.rotation.x = -actor.arms[0].rotation.x - actor.elbows[0].rotation.x;
     }
-    if (reduced || paused || actor.isSleeping || (status === 'stopped' && !delivering)) return;
+    if (reduced || paused || actor.isSleeping || (status === 'stopped' && !exchanging)) return;
     if (moving) {
       // A short stand-up transition completes before the walking pose takes over.
       const stride = 1 - seat;
@@ -804,9 +865,9 @@ function startOffice() {
       if (!delivering) actor.arms[0].rotation.x -= Math.sin(t * 9) * .22 * stride;
       actor.arms[1].rotation.x += Math.sin(t * 9) * .22 * stride;
       actor.body.position.y += Math.abs(Math.sin(t * 9)) * .025 * stride;
-    } else if (status === 'working' && !delivering && actor.slotKind !== 'queue') {
+    } else if (status === 'working' && !exchanging && actor.slotKind !== 'queue') {
       actor.elbows[0].rotation.x += Math.sin(t * 12) * .035; actor.elbows[1].rotation.x += Math.sin(t * 12 + Math.PI) * .035;
-    } else if (status === 'error' && !delivering) {
+    } else if (status === 'error' && !exchanging) {
       actor.arms[0].rotation.z = .22; actor.arms[1].rotation.z = -.22; actor.head.rotation.z = Math.sin(t * 1.8) * .08;
     }
   }
@@ -1010,7 +1071,7 @@ function startOffice() {
     controls.update(); updateEdges(); updateEmploymentDisplay();
     const transfer = document.getElementById('officeTransfer');
     const inTransit = [...actors.values()].filter(a => a.delivery && a.delivery.phase !== 'settling').length;
-    const transferText = inTransit ? `${inTransit} 位成员正在工位间交接` : '';
+    const transferText = inTransit ? `${inTransit} 位成员正在交接内容` : '';
     if (transfer && transfer.textContent !== transferText) transfer.textContent = transferText;
     renderer.render(scene, camera); updateLabels(); needsFrame = false;
     stage.dataset.renderCount = String(++renderCount);
@@ -1028,9 +1089,17 @@ function startOffice() {
       // Slow renderers still advance real-time arrivals and handoffs. Small
       // movement steps preserve aisle turns and pose transitions between frames.
       const steps = Math.max(1, Math.ceil(dt / .07)), step = dt / steps;
+      const receivers = new Map();
       for (let i = 0; i < steps; i++) {
         elapsed += step;
-        for (const actor of [...actors.values(), ...departingActors.values()]) animateActor(actor, step);
+        receivers.clear();
+        for (const actor of actors.values()) {
+          cancelLegacyCoffee(actor);
+          if (!actor.lifecycle) updateDelivery(actor, step);
+          if (actor.delivery?.phase === 'handoff') receivers.set(actor.delivery.recipient, actor);
+        }
+        for (const actor of actors.values()) animateActor(actor, step, receivers.get(actor.id));
+        for (const actor of departingActors.values()) animateActor(actor, step);
         advanceEmployment();
       }
     }
@@ -1113,8 +1182,11 @@ function startOffice() {
   });
   function applyTheme() {
     palette = palettes[document.documentElement.dataset.theme] || palettes.dark;
-    scene.background.set(getComputedStyle(stage).getPropertyValue('--canvas').trim());
-    scene.fog.color.copy(scene.background);
+    scene.fog.color.set(getComputedStyle(stage).getPropertyValue('--canvas').trim());
+    const night = palette === palettes.dark;
+    skylight.intensity = night ? 1.25 : 1.65;
+    sun.intensity = night ? 1.15 : 2.55;
+    rim.intensity = night ? 1.15 : .7;
     skylight.color.setHex(palette.sky);
     skylight.groundColor.setHex(palette.bounce);
     sun.color.setHex(palette.sun);
@@ -1130,7 +1202,7 @@ function startOffice() {
   window.addEventListener('swarm-focus', event => { if (event.detail?.id != null) selectMember(String(event.detail.id), true); });
   window.addEventListener('swarm-view', event => { active = !!event.detail?.active && officeIsVisible(); if (active) { resize(); resume(); } else stop(); });
   document.addEventListener('visibilitychange', () => { active = officeIsVisible(); if (active) { resize(); resume(); } else stop(); });
-  const reduceChange = event => { reduced = event.matches; if (reduced) for (const actor of actors.values()) { actor.coffee = null; actor.coffeeRequest = null; actor.isDrinkingCoffee = false; actor.cup.visible = false; actor.group.position.copy(actor.target); actor.route = []; animateActor(actor, 0); } if (reduced) finishReducedEmployment(); updateAnimationState(); needsFrame = true; };
+  const reduceChange = event => { reduced = event.matches; if (reduced) for (const actor of actors.values()) { actor.coffee = null; actor.coffeeRequest = null; actor.isDrinkingCoffee = false; actor.cup.visible = false; actor.group.position.copy(actor.target); actor.route = []; updateDelivery(actor, 0); animateActor(actor, 0); } if (reduced) finishReducedEmployment(); updateAnimationState(); needsFrame = true; };
   media.addEventListener('change', reduceChange);
   const hideTooltip = () => { taskTooltip.hidden = true; needsFrame = true; };
   window.addEventListener('scroll', hideTooltip, true);
@@ -1143,9 +1215,7 @@ function startOffice() {
     window.removeEventListener('scroll', hideTooltip, true); taskTooltip.remove();
     for (const actor of [...actors.values(), ...departingActors.values()]) disposeActor(actor);
     for (const line of edgeGroup.children) { line.geometry.dispose(); line.material.dispose(); }
-    for (const texture of textTextures) texture.dispose();
-    for (const material of layoutMaterials) material.dispose();
-    staticGroup.traverse(o => { if (o.isSprite) o.material.dispose(); });
+    clearArchitecture(); ground.geometry.dispose(); ground.material.dispose();
     for (const material of materials.values()) material.dispose();
     boxGeometry.dispose(); cylinderGeometry.dispose(); renderer.dispose();
   });
